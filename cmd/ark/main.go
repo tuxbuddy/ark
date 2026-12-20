@@ -65,6 +65,9 @@ func run(demo bool) error {
 			app.GoBackground("sessions", auth.Cleanup)
 		}
 		syncer := source.New(store, cfg.Endpoint, cfg.APIKey)
+		if err = syncer.EnableInventory(cfg.ManageSource, cfg.Bindings); err != nil {
+			return err
+		}
 		h, err := web.New(cfg, store, syncer, auth)
 		if err != nil {
 			return err

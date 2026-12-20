@@ -2,7 +2,7 @@
 
 Ark 是 TuxBuddy 组织独立维护的轻量 CMDB，正式仓库为 [tuxbuddy/ark](https://github.com/tuxbuddy/ark)。Go 单个程序包含 API、同步任务和中文控制台。Manage 维护主机和环境，Ark 通过 HTTP 只读导入主机，在台账中维护集群、应用、负责人和变更历史。Zeus 提供登录。
 
-**与 Manage 的关系**　v0.1.0 保存来源部门和环境编号，业务关系仍需在 Ark 确认。Manage 内的归属卡片和环境自动关联尚在设计中。告警规则、通知和处置由 Manage 负责。数据口径与接入计划见[实施记录](docs/design.md)。
+**与 Manage 的关系**　v0.2.0 可[开启部门和环境同步](docs/kubernetes.md#启用-manage-业务归属)，将同部门的业务归属提供给 Manage 主机列表、详情和告警。应用与负责人在 Ark 确认。告警规则、通知和处置由 Manage 负责。数据口径与接入计划见[实施记录](docs/design.md)。
 
 ![资产台账演示](docs/inventory.png)
 
@@ -39,12 +39,12 @@ docker compose -f deploy/compose.yaml --env-file .env config -q
 docker compose -f deploy/compose.yaml --env-file .env up -d
 ```
 
-镜像默认使用本机 CPU 架构，可用 `make image ARCH=amd64` 交叉构建 Linux amd64 镜像，或在目标架构机器上 `docker build -t ark:0.1.0 .`。若本机仍在运行演示，先停止演示释放端口。默认 SQLite 使用 `ark-data` 卷中的 `/app/data/ark.db`。MySQL 请指定独立空库和带 `parseTime=true` 的 DSN，使用 UTF-8，允许 Ark 创建表和索引。首次启动将自动迁移并注册四种模型。升级前备份数据库。
+镜像默认使用本机 CPU 架构，可用 `make image ARCH=amd64` 交叉构建 Linux amd64 镜像，或在目标架构机器上 `docker build -t ark:0.2.0 .`。若本机仍在运行演示，先停止演示释放端口。默认 SQLite 使用 `ark-data` 卷中的 `/app/data/ark.db`。MySQL 请指定独立空库和带 `parseTime=true` 的 DSN，使用 UTF-8，允许 Ark 创建表和索引。首次启动将自动迁移并注册四种模型。升级前备份数据库。
 
 ## 数据口径
 
 - 主机来自 `GET /api/v1/agents?page=1&page_size=100`，使用 `X-API-Key`。首次启动立即拉取，默认每 5 分钟执行。单轮限时 2 分钟、清单上限 10 万条。失败可从控制台重试。最近同步摘要在内存中，重启后重置。
-- 主机用 Manage 的 `id` 识别，缺失时使用主机名和 IP 组合。来源 ID 按字符串保存，内存单位为 KiB，心跳为 Unix 秒。上游集群 ID 仅作来源属性，业务归属在 Ark 维护。来源清单缺失不会自动删除或退役资产。更换为另一个独立的 Manage 实例前请先隔离数据库，避免 ID 重用。
+- 仅启用基础同步时，主机用 Manage 的 `id` 识别，缺失时使用主机名和 IP 组合。来源 ID 按字符串保存，内存单位为 KiB，心跳为 Unix 秒。基础同步只保存上游集群 ID，开启部门和环境同步后按来源、部门、环境编号维护归属，业务归属在 Ark 维护。来源清单缺失不会自动删除或退役资产。更换为另一个独立的 Manage 实例前请先隔离数据库，避免 ID 重用。
 - 手工创建集群、应用、负责人。采集主机仅可改状态、备注和关系。资产可以退役。未归属指没有任何出向归属的在用主机。
 - 归属方向为子项 → 父项，允许多个父项，拒绝自环和间接环。关系增删在两端记录。详情展示最近 100 条，全局记录可分页。只更新心跳和最近采集时间不会产生配置变更。
 - 拓扑展示当前节点的直接上下游，可以逐层点选。v1 保留固定模型，没有多租户、RBAC 或审批流程。设计取舍见 [实施记录](docs/design.md)。

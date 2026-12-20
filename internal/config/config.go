@@ -9,12 +9,13 @@ import (
 )
 
 type Config struct {
-	Addr, Driver, DSN                string
-	Issuer, ClientID, Secret, Origin string
-	OIDCTransportOrigin              string
-	Endpoint, APIKey                 string
-	Interval                         time.Duration
-	Demo                             bool
+	Addr, Driver, DSN                                     string
+	Issuer, ClientID, Secret, Origin                      string
+	OIDCTransportOrigin                                   string
+	Endpoint, APIKey                                      string
+	Interval                                              time.Duration
+	Demo                                                  bool
+	ManageSource, ContextToken, ContextProjects, Bindings string
 }
 
 func env(key, fallback string) string {
@@ -59,6 +60,13 @@ func Load(demo bool) (Config, error) {
 	u, err := url.Parse(c.Origin)
 	if err != nil || !validURL(c.Origin, true) || u.Path != "" || !validURL(c.Issuer, c.OIDCTransportOrigin == "") || c.ClientID == "" || c.Secret == "" {
 		return c, errors.New("set ARK_ORIGIN (HTTPS), ARK_OIDC_ISSUER (HTTPS or explicit HTTPS transport), ARK_OIDC_CLIENT_ID and ARK_OIDC_CLIENT_SECRET, or use -demo locally")
+	}
+	c.ManageSource = os.Getenv("ARK_MANAGE_SOURCE")
+	c.ContextToken = os.Getenv("ARK_CONTEXT_TOKEN")
+	c.ContextProjects = os.Getenv("ARK_CONTEXT_PROJECTS")
+	c.Bindings = os.Getenv("ARK_MANAGE_BINDINGS")
+	if c.ContextToken != "" && (len(c.ContextToken) < 32 || c.ManageSource == "" || c.ContextProjects == "") {
+		return c, errors.New("set ARK_MANAGE_SOURCE, ARK_CONTEXT_PROJECTS and a dedicated ARK_CONTEXT_TOKEN (32+ bytes)")
 	}
 	c.Endpoint = strings.TrimRight(os.Getenv("ARK_MANAGE_URL"), "/")
 	c.APIKey = os.Getenv("ARK_MANAGE_API_KEY")

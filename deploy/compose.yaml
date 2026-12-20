@@ -1,6 +1,6 @@
 services:
   ark:
-    image: ${ARK_IMAGE:-ark:0.1.0}
+    image: ${ARK_IMAGE:-ark:0.2.0}
     restart: unless-stopped
     ports:
       - "127.0.0.1:18086:18086"
@@ -15,6 +15,10 @@ services:
       ARK_MANAGE_URL: ${ARK_MANAGE_URL:-}
       ARK_MANAGE_API_KEY: ${ARK_MANAGE_API_KEY:-}
       ARK_SYNC_INTERVAL: ${ARK_SYNC_INTERVAL:-5m}
+      ARK_MANAGE_SOURCE: ${ARK_MANAGE_SOURCE:-}
+      ARK_MANAGE_BINDINGS: ${ARK_MANAGE_BINDINGS:-}
+      ARK_CONTEXT_PROJECTS: ${ARK_CONTEXT_PROJECTS:-}
+      ARK_CONTEXT_TOKEN: ${ARK_CONTEXT_TOKEN:-}
     volumes:
       - ark-data:/app/data
     healthcheck:

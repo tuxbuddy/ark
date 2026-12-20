@@ -53,3 +53,37 @@ func TestAPI(t *testing.T) {
 	check("DELETE", "cis/2/relations/1", "", 200, `"code":0`)
 	check("POST", "sync", "", 409, "sync_disabled")
 }
+
+func TestContextServiceBoundary(t *testing.T) {
+	demo := config.Config{Demo: true, Addr: "127.0.0.1:18086"}
+	db, e := cmdb.Open("sqlite", ":memory:")
+	if e != nil {
+		t.Fatal(e)
+	}
+	pool, _ := db.DB()
+	defer pool.Close()
+	store, e := cmdb.New(db)
+	if e != nil {
+		t.Fatal(e)
+	}
+	auth, e := identity.New(t.Context(), db, demo)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg := config.Config{Addr: demo.Addr, ContextToken: strings.Repeat("a", 40), ContextProjects: "2", ManageSource: "lab"}
+	h, e := New(cfg, store, source.New(store, "", ""), auth)
+	if e != nil {
+		t.Fatal(e)
+	}
+	body := `{"source":"lab","project_id":"2","targets":[]}`
+	for _, tc := range []struct {
+		token, project string
+		status         int
+	}{{"", "2", 401}, {cfg.ContextToken, "8", 403}, {cfg.ContextToken, "2", 400}} {
+		payload := strings.Replace(body, `"2"`, `"`+tc.project+`"`, 1)
+		r := ut.PerformRequest(h.Engine, "POST", "http://"+cfg.Addr+"/internal/v1/asset-context/batch", &ut.Body{Body: strings.NewReader(payload), Len: len(payload)}, ut.Header{Key: "Authorization", Value: "Bearer " + tc.token})
+		if r.Code != tc.status {
+			t.Fatalf("got %d want %d", r.Code, tc.status)
+		}
+	}
+}

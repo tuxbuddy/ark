@@ -25,7 +25,7 @@ func apply(c *CI, in Edit) error {
 	if c.Discovered {
 		note, hasNote := in.Attributes["note"]
 		if in.Name != nil || len(in.Attributes) > 1 || (len(in.Attributes) == 1 && !hasNote) {
-			return Conflict("discovered_readonly", "采集主机只能编辑状态和备注")
+			return Conflict("discovered_readonly", "采集资产只能编辑状态和备注")
 		}
 		if hasNote {
 			if _, ok := note.(string); !ok {
@@ -50,6 +50,12 @@ func apply(c *CI, in Edit) error {
 	}
 	if c.Name == "" || utf8.RuneCountInString(c.Name) > 191 {
 		return Bad("名称应为 1 到 191 个字符")
+	}
+	if !c.Discovered && c.Attributes["manage_project_id"] != nil {
+		project, ok := c.Attributes["manage_project_id"].(string)
+		if !ok || (project != "" && !validID(project)) {
+			return Bad("请填写有效的 Manage 部门编号")
+		}
 	}
 	for k := range c.Attributes {
 		if len(k) > 128 || strings.TrimSpace(k) == "" {
@@ -84,6 +90,12 @@ func (s *Store) Update(ctx context.Context, actor string, id uint, in Edit) (c C
 		c = old
 		if e = apply(&c, in); e != nil {
 			return e
+		}
+		if !c.Discovered && old.Attributes["manage_project_id"] != c.Attributes["manage_project_id"] {
+			// Ownership changes must never publish existing links to a different department.
+			if e = tx.Model(&Relation{}).Where("src_ci_id = ? OR dst_ci_id = ?", c.ID, c.ID).Update("scope", "").Error; e != nil {
+				return e
+			}
 		}
 		_, e = save(tx, old, &c, "manual", actor)
 		return e

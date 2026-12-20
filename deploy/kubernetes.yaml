@@ -35,7 +35,7 @@ spec:
         - name: regcred
       containers:
         - name: ark
-          image: registry.example.org/tuxbuddy/ark:0.1.0
+          image: registry.example.org/tuxbuddy/ark:0.2.0
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

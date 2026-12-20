@@ -15,6 +15,8 @@ import (
 
 // Host whitelists fields exposed by the Manage ListAgents response.
 type Host struct {
+	UUID         string `json:"agent_uuid"`
+	scope        *Inventory
 	ID           uint64 `json:"id"`
 	Hostname     string `json:"hostname"`
 	IP           string `json:"ip"`
@@ -53,10 +55,21 @@ func (h Host) attributes() Attrs {
 			a[k] = fmt.Sprint(v)
 		}
 	}
+	if h.scope != nil {
+		a["manage_source"] = h.scope.Source
+		a["manage_resource_id"] = h.UUID
+		a["manage_project_name"] = h.scope.Projects[h.ProjectID]
+		if env, ok := h.scope.Environments[h.ClusterID]; ok {
+			a["manage_cluster_name"] = env.Name
+		}
+	}
 	return a
 }
 
 func (s *Store) Import(ctx context.Context, hosts []Host, actor string) (Stats, error) {
+	return s.ImportInventory(ctx, hosts, actor, nil)
+}
+func (s *Store) ImportInventory(ctx context.Context, hosts []Host, actor string, inv *Inventory) (Stats, error) {
 	var stats Stats
 	t := s.types["host"]
 	if !t.AutoSync {
@@ -64,16 +77,31 @@ func (s *Store) Import(ctx context.Context, hosts []Host, actor string) (Stats, 
 	}
 	err := s.write(ctx, func(tx *gorm.DB) error {
 		now := time.Now().UTC()
+		if inv != nil {
+			if err := s.prepare(tx, inv, hosts, actor, now); err != nil {
+				return err
+			}
+		}
 		seen := map[string]bool{}
 		for _, h := range hosts {
+			h.scope = inv
 			key := h.key()
 			if seen[key] || (h.ID == 0 && (h.Hostname == "" || h.IP == "")) || utf8.RuneCountInString(h.Hostname) > 128 || len(h.IP) > 64 {
 				return fmt.Errorf("invalid or duplicate host identity in snapshot")
 			}
 			seen[key] = true
+			before := stats.Skipped
 			if err := importOne(tx, t, h, now, actor, &stats); err != nil {
 				return err
 			}
+			if inv != nil && stats.Skipped == before {
+				if err := s.bindHost(tx, inv, h, actor, now); err != nil {
+					return err
+				}
+			}
+		}
+		if inv != nil {
+			return tx.Save(&Snapshot{ID: 1, Source: inv.Source, At: now}).Error
 		}
 		return nil
 	})
@@ -156,6 +184,11 @@ func importOne(tx *gorm.DB, t CIType, h Host, now time.Time, actor string, stats
 		}
 		if n != 0 || utf8.RuneCountInString(name) > 191 {
 			return skip()
+		}
+	}
+	if old.ID != 0 && h.scope == nil {
+		if _, bound := old.Attributes["manage_source"]; bound {
+			return fmt.Errorf("source required for bound hosts")
 		}
 	}
 	c := old

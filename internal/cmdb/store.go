@@ -67,6 +67,8 @@ type Relation struct {
 	SrcID     uint      `gorm:"column:src_ci_id;not null;uniqueIndex:ux_link" json:"src_ci_id"`
 	DstID     uint      `gorm:"column:dst_ci_id;not null;uniqueIndex:ux_link;index" json:"dst_ci_id"`
 	Kind      string    `gorm:"size:32;uniqueIndex:ux_link;not null" json:"kind"`
+	Managed   bool      `gorm:"default:false" json:"managed,omitempty"`
+	Scope     string    `gorm:"size:32" json:"-"`
 	Source    CI        `gorm:"foreignKey:SrcID" json:"-"`
 	Target    CI        `gorm:"foreignKey:DstID" json:"-"`
 	Src       Ref       `gorm:"-" json:"src"`
@@ -116,7 +118,7 @@ func Open(driver, dsn string) (*gorm.DB, error) {
 }
 
 func New(db *gorm.DB) (*Store, error) {
-	if err := db.AutoMigrate(&CIType{}, &CI{}, &Relation{}, &Change{}); err != nil {
+	if err := db.AutoMigrate(&CIType{}, &CI{}, &Relation{}, &Change{}, &HostBinding{}, &Snapshot{}); err != nil {
 		return nil, err
 	}
 	s := &Store{db: db, types: map[string]CIType{}, codes: map[uint]string{}}

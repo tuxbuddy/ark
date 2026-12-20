@@ -47,7 +47,11 @@ const fields = {
   manage_host_id: "Manage 主机 ID",
   last_heartbeat_at: "最近心跳",
   manage_cluster_id: "来源集群 ID",
-  manage_project_id: "来源项目 ID",
+  manage_project_id: "Manage 部门 ID",
+  manage_project_name: "所属部门",
+  manage_cluster_name: "所属环境",
+  manage_resource_id: "主机 UUID",
+  manage_source: "来源实例",
   description: "描述",
   team: "团队",
   contact: "联系方式",
@@ -290,7 +294,7 @@ function relationRows(c, incoming) {
   const rows = c.relations.filter((r) =>
     incoming ? r.dst_ci_id === c.id : r.src_ci_id === c.id,
   );
-  return `<h3>${incoming ? "下属资产" : "归属目标"} · ${rows.length}</h3>${rows.map((r) => `<div class="related">${nameBtn(incoming ? r.src : r.dst)}${btn("unlink", "解除", r.id, "subtle")}</div>`).join("") || '<p class="muted">暂无关联</p>'}`;
+  return `<h3>${incoming ? "下属资产" : "归属目标"} · ${rows.length}</h3>${rows.map((r) => `<div class="related">${nameBtn(incoming ? r.src : r.dst)}${r.managed ? '<span class="muted">Manage 同步</span>' : btn("unlink", "解除", r.id, "subtle")}</div>`).join("") || '<p class="muted">暂无关联</p>'}`;
 }
 async function detail(id, tab = "info") {
   const seq = ++detailSeq;
@@ -353,17 +357,17 @@ function modal(title, body, submit, save = "保存") {
   };
   if (!editor.open) editor.showModal();
 }
-function customFields(type, attrs) {
+function customFields(type, attrs, discovered = false) {
   const keys =
-    type === "owner"
-      ? ["team", "contact"]
+    discovered ? ["note"] : type === "owner"
+      ? ["team", "contact", "manage_project_id"]
       : type === "host"
         ? ["note"]
-        : ["description"];
+        : type === "app" ? ["description", "manage_project_id"] : ["description"];
   return keys
     .map(
       (k) =>
-        `<label>${fields[k]}${k === "note" || k === "description" ? `<textarea name="${k}" rows="4" maxlength="2000">${esc(attrs[k])}</textarea>` : `<input name="${k}" maxlength="200" value="${esc(attrs[k])}">`}</label>`,
+        `<label>${k === "manage_project_id" ? "共享到 Manage 部门 ID（留空仅 Ark 可见）" : fields[k]}${k === "note" || k === "description" ? `<textarea name="${k}" rows="4" maxlength="2000">${esc(attrs[k])}</textarea>` : `<input name="${k}" maxlength="200" value="${esc(attrs[k])}">`}</label>`,
     )
     .join("");
 }
@@ -378,7 +382,7 @@ async function edit(id) {
     `<label>资产类型<select name="type" ${c ? "disabled" : ""}>${select(c ? labels : { cluster: "集群", app: "应用", owner: "负责人" }, type)}</select></label>
  <label>资产名称<input name="name" required maxlength="191" placeholder="请输入资产名称" value="${esc(c?.name)}" ${c?.discovered ? "disabled" : ""}></label>
  <label>状态<select name="status">${select({ active: "在用", retired: "已退役" }, c?.status)}</select></label>
- <div id="custom">${customFields(type, attrs)}</div>`,
+ <div id="custom">${customFields(type, attrs, c?.discovered)}</div>`,
     async (form) => {
       const { name, type, status, ...values } = Object.fromEntries(form);
       const data = {

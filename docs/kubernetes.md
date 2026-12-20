@@ -14,3 +14,10 @@ Ark 由 [tuxbuddy/ark](https://github.com/tuxbuddy/ark) 独立构建与发布。
 默认仅接受 HTTPS issuer。若现网 Zeus 仍发布内网 HTTP issuer，且同一个提供方已有受信任的 HTTPS 入口，可以额外设置 ARK_OIDC_TRANSPORT_ORIGIN，例如 https://zeus-gateway.example.org。此时发现文档、换票与 JWKS 仅通过指定 HTTPS 入口获取，限制上游来源为配置的 issuer，禁止跟随重定向。保留原始 issuer 的签名声明检查和浏览器登录、退出地址。浏览器访问旧版身份页仍可能使用 HTTP，建议在提供方完成 HTTPS 迁移后移除该选项。
 
 内部自签环境应在容器中挂载已核验的公开证书并设置 SSL_CERT_FILE，避免关闭 TLS 校验。若信任单张自签证书，需要在证书续期时同步更新信任并重启 Ark。使用稳定的内部 CA 可避免每次更换叶证书时更新信任。
+
+## 启用 Manage 业务归属
+
+1. 备份 Ark 库并在副本上核对旧主机编号、主机名、IP、部门、环境和唯一的 Agent UUID。设置稳定的 `ARK_MANAGE_SOURCE`（如 `primary`）。保留现有的 Manage 只读账号，要求可读项目、项目下的集群和主机清单。
+2. 仅在首次接入旧台账时通过 Secret 注入 `ARK_MANAGE_BINDINGS`，内容为经审核的 JSON 对象，如 `{"42":"<agent_uuid>"}`。不要按名字自动认领。检查同步统计、主机主键、变更和环境关系后移除此变量，再次同步核对幂等性。身份冲突先人工排查，保留旧记录。
+3. 通过两端的 Secret 分别注入相同的专用随机 `ARK_CONTEXT_TOKEN`（至少 32 字节），与采集和登录凭据隔离。配置 Ark 的 `ARK_CONTEXT_PROJECTS` 为逗号分隔的允许部门编号。manage-service 设置 `ARK_CONTEXT_SOURCE` 与上面的来源一致，`ARK_CONTEXT_URL` 指向 Ark 服务根地址。使用受保护的内部网络或 HTTPS。轮换时同时更新两个 Secret 并重启两端。
+4. 在 Manage 按部门打开主机列表和详情，抽查归属、其他部门隔离和缺失状态。应用、负责人需在 Ark 标注部门并确认关系。停用展示时清空 manage-service 的 `ARK_CONTEXT_URL`，移除 Ark 的 `ARK_CONTEXT_TOKEN` 并重启对应服务。保留来源与台账，避免退回旧身份匹配模式。

@@ -3,12 +3,14 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
@@ -46,6 +48,29 @@ func New(cfg config.Config, store *cmdb.Store, syncer *source.Sync, auth *identi
 	}
 	h.GET("/healthz", func(_ context.Context, c *app.RequestContext) { c.String(200, "ok") })
 	h.GET("/api/v1/openapi.json", func(_ context.Context, c *app.RequestContext) { c.Data(200, "application/json", docs.OpenAPI) })
+	if cfg.ContextToken != "" && !cfg.Demo {
+		allowed := map[string]bool{}
+		for _, p := range strings.Split(cfg.ContextProjects, ",") {
+			allowed[strings.TrimSpace(p)] = true
+		}
+		h.POST("/internal/v1/asset-context/batch", func(ctx context.Context, c *app.RequestContext) {
+			if subtle.ConstantTimeCompare(c.GetHeader("Authorization"), []byte("Bearer "+cfg.ContextToken)) != 1 {
+				c.AbortWithStatus(401)
+				return
+			}
+			var req cmdb.ContextRequest
+			if err := body(c, &req); err != nil {
+				result(c, nil, err)
+				return
+			}
+			if req.Source != cfg.ManageSource || !allowed[req.Project] {
+				c.AbortWithStatus(403)
+				return
+			}
+			data, err := store.Contexts(ctx, req, 2*cfg.Interval)
+			result(c, data, err)
+		})
+	}
 	auth.Routes(h)
 	h.GET("/api/v1/auth/me", auth.Require, func(_ context.Context, c *app.RequestContext) {
 		result(c, map[string]any{"user": c.GetString("actor"), "demo": cfg.Demo}, nil)

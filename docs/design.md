@@ -1,4 +1,4 @@
-# Ark v0.1.0 实施记录
+# Ark v0.2.0 实施记录
 
 [tuxbuddy/ark](https://github.com/tuxbuddy/ark) 是 TuxBuddy 组织内独立维护和发布的轻量 CMDB。TuxBuddy 组织文档 `docs/specs/2026-12-19-cmdb-ark-design.md` 记录了服务边界和现有能力。首次使用从「导入主机 → 找出未归属项 → 分配集群 → 追溯负责人和变更」开始。
 
@@ -10,13 +10,13 @@
 - manage-service 源码 gen/http/handler/agent/agent_service.go 的 ListAgents 和 toAgentPB 确认清单为 GET /api/v1/agents，凭据使用 read 范围的 X-API-Key。id、last_seen_at、memory_kb 分别映射为 manage_host_id、last_heartbeat_at（Unix 秒）、memory（KiB）。只取字段白名单。上游 cluster_id 保留为来源属性，不能推断它等于 Ark 的 CI 编号。
 - 整轮分页检查通过后才写入，失败不删不退役。心跳与采集时间单独更新，避免稀释实际配置变更记录。属性、状态、关系更改与日志同事务。
 
-## 与 Manage 的下一步协作（提案）
+## Manage 业务归属
 
-跨仓提案见 `TuxBuddy/docs/RFCs/RFC-0002-manage-ark.md`。以下能力未包含在 v0.1.0 的 [OpenAPI](openapi.json) 中。
+跨仓设计见 `TuxBuddy/docs/RFCs/RFC-0002-manage-ark.md`。启用方法见[部署说明](kubernetes.md#启用-manage-业务归属)。内部接口独立于[控制台 OpenAPI](openapi.json)。
 
-1. 先做只读预览。为已有资产补充稳定资源引用时由管理员核对旧编号到 UUID 的候选映射，按来源实例和 Manage 的 `linux.host` 资源引用（`agent_uuid`）给已有 CI 补绑定。保留旧键、备注、状态、人工关系和历史。没有 UUID、键冲突或编号复用时由人核对。
-2. 从项目与集群接口读取部门和环境。部门限定可见范围，环境按来源、项目和环境编号绑定到 `cluster`。记录归属来源，重复同步或移动环境只调整 Manage 派生的部分。按应用、负责人分别统计待确认项。
-3. 当前登录用户可读写全部资产。只有实现独立的服务鉴权、项目过滤和跨项目迁移保护后，才向 Manage 提供只读摘要。身份、关系、变更缺少范围时隐藏对应内容。服务端只读已同步的本地数据，避免查询时递归调用 Manage。
+1. 采集器读取部门、部门下的环境和主机。单库固定一个来源，用 Manage 的 `linux.host` 资源引用（`agent_uuid`）校验主机身份。旧编号须核对后绑定。保留旧键、备注、状态、人工关系和历史。缺少 UUID、身份冲突或分页不完整时整轮中止。
+2. 按来源、部门和环境编号维护采集的 `cluster`。同步只调整 Manage 派生的关系。应用和负责人填写对应的 Manage 部门 ID 后添加归属。已有未标注范围的关系须人工复核并重新建立才会公开。跨部门移动会使旧范围的关系失效。
+3. manage-service 用独立服务凭据查询 `POST /internal/v1/asset-context/batch`。按来源、白名单部门、主机编号、UUID 和环境编号比对最近一次完整快照。查询只读本库，超过两个同步周期返回过期。单主机最多返回当前部门内三条变更的类型和时间，排除备注、联系人字段、操作者和变更前后值。Ark 独立控制台仍为全库读写，限制 Zeus 客户端授权范围。
 
 ## 实施顺序与验收
 
