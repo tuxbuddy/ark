@@ -11,6 +11,7 @@ import (
 type Config struct {
 	Addr, Driver, DSN                string
 	Issuer, ClientID, Secret, Origin string
+	OIDCTransportOrigin              string
 	Endpoint, APIKey                 string
 	Interval                         time.Duration
 	Demo                             bool
@@ -46,9 +47,18 @@ func Load(demo bool) (Config, error) {
 	c.ClientID = os.Getenv("ARK_OIDC_CLIENT_ID")
 	c.Secret = os.Getenv("ARK_OIDC_CLIENT_SECRET")
 	c.Origin = strings.TrimRight(os.Getenv("ARK_ORIGIN"), "/")
+	// Some existing issuers advertise HTTP endpoints. Require a separate,
+	// explicit HTTPS origin for every server-to-server request in that case.
+	c.OIDCTransportOrigin = strings.TrimRight(os.Getenv("ARK_OIDC_TRANSPORT_ORIGIN"), "/")
+	if c.OIDCTransportOrigin != "" {
+		t, e := url.Parse(c.OIDCTransportOrigin)
+		if e != nil || !validURL(c.OIDCTransportOrigin, true) || t.Path != "" {
+			return c, errors.New("ARK_OIDC_TRANSPORT_ORIGIN must be an HTTPS origin")
+		}
+	}
 	u, err := url.Parse(c.Origin)
-	if err != nil || !validURL(c.Origin, true) || u.Path != "" || !validURL(c.Issuer, true) || c.ClientID == "" || c.Secret == "" {
-		return c, errors.New("set ARK_ORIGIN (HTTPS), ARK_OIDC_ISSUER (HTTPS), ARK_OIDC_CLIENT_ID and ARK_OIDC_CLIENT_SECRET, or use -demo locally")
+	if err != nil || !validURL(c.Origin, true) || u.Path != "" || !validURL(c.Issuer, c.OIDCTransportOrigin == "") || c.ClientID == "" || c.Secret == "" {
+		return c, errors.New("set ARK_ORIGIN (HTTPS), ARK_OIDC_ISSUER (HTTPS or explicit HTTPS transport), ARK_OIDC_CLIENT_ID and ARK_OIDC_CLIENT_SECRET, or use -demo locally")
 	}
 	c.Endpoint = strings.TrimRight(os.Getenv("ARK_MANAGE_URL"), "/")
 	c.APIKey = os.Getenv("ARK_MANAGE_API_KEY")

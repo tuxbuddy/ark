@@ -115,6 +115,8 @@ func (s *Sync) Run(ctx context.Context, actor string) (Status, error) {
 		logx.Warn("host sync failed", "error", err)
 		next.Error = "同步失败，原有数据已保留。请检查连接、只读密钥和清单完整性"
 		err = &cmdb.Problem{Status: 502, Code: "sync_source_unreachable", Message: next.Error}
+	} else {
+		logx.Info("host sync complete", "total", len(hosts), "created", next.Created, "updated", next.Updated, "unchanged", next.Unchanged, "skipped", next.Skipped)
 	}
 	now := time.Now().UTC()
 	next.FinishedAt = &now

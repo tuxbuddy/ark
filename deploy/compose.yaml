@@ -7,6 +7,7 @@ services:
     environment:
       ARK_ORIGIN: ${ARK_ORIGIN:?set the HTTPS origin of Ark}
       ARK_OIDC_ISSUER: ${ARK_OIDC_ISSUER:?set the Zeus issuer}
+      ARK_OIDC_TRANSPORT_ORIGIN: ${ARK_OIDC_TRANSPORT_ORIGIN:-}
       ARK_OIDC_CLIENT_ID: ${ARK_OIDC_CLIENT_ID:?set the Ark client ID}
       ARK_OIDC_CLIENT_SECRET: ${ARK_OIDC_CLIENT_SECRET:?provide the client secret}
       ARK_DB_DRIVER: ${ARK_DB_DRIVER:-sqlite}

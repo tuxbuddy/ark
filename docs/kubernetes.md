@@ -1,0 +1,14 @@
+# Ark 在 Kubernetes 上的部署
+
+[清单模板](../deploy/kubernetes.yaml) 适用于单副本 SQLite。固定使用 Recreate 更新，数据保留在独立的 ark-data PVC。删除命名空间或 PVC 可能删除本地卷。升级前备份 SQLite，回滚时保留卷并使用上一版镜像摘要。
+
+1. 创建独立的 ark 命名空间。准备镜像拉取 Secret regcred、证书 Secret ark-tls、客户端 Secret ark-oidc（ARK_OIDC_CLIENT_SECRET）和 Manage 只读服务账号 Secret ark-manage（ARK_MANAGE_API_KEY）。密钥由运行环境提供。
+2. 在 Zeus 登记客户端和两个精确回调，含 HTTPS 端口，参考 [README](../README.md)。只有 Zeus 可投递并信任目标 HTTPS 证书时才登记后端登出通知。未登记时，Ark 中退出会清本地会话并前往 Zeus，其他应用发起的登出不会主动吊销 Ark 会话。
+3. 替换清单中的镜像、入口、issuer 和服务名。按目标集群架构构建镜像并固定摘要。确认 Ingress 入口与 ARK_ORIGIN 完全一致。
+4. 先执行 kubectl apply --dry-run=server，再应用清单。检查 Pod 就绪、日志中的 host sync complete 数量、未登录请求返回 401 和登录回调。日志只记录统计，凭据不应出现在终端输出或清单中。
+
+## 兼容旧版 Zeus 入口
+
+默认仅接受 HTTPS issuer。若现网 Zeus 仍发布内网 HTTP issuer，且同一个提供方已有受信任的 HTTPS 入口，可以额外设置 ARK_OIDC_TRANSPORT_ORIGIN，例如 https://zeus-gateway.example.org。此时发现文档、换票与 JWKS 仅通过指定 HTTPS 入口获取，限制上游来源为配置的 issuer，禁止跟随重定向。保留原始 issuer 的签名声明检查和浏览器登录、退出地址。浏览器访问旧版身份页仍可能使用 HTTP，建议在提供方完成 HTTPS 迁移后移除该选项。
+
+内部自签环境应在容器中挂载已核验的公开证书并设置 SSL_CERT_FILE，避免关闭 TLS 校验。若信任单张自签证书，需要在证书续期时同步更新信任并重启 Ark。使用稳定的内部 CA 可避免每次更换叶证书时更新信任。

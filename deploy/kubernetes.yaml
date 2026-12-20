@@ -1,0 +1,107 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ark-data
+  namespace: ark
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ark
+  namespace: ark
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: ark}
+  template:
+    metadata:
+      labels: {app: ark}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 10001
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      imagePullSecrets:
+        - name: regcred
+      containers:
+        - name: ark
+          image: registry.example.org/tuxbuddy/ark:0.1.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          ports:
+            - {name: http, containerPort: 18086}
+          env:
+            - {name: ARK_ORIGIN, value: "https://ark.example.org"}
+            - {name: ARK_OIDC_ISSUER, value: "https://zeus.example.org"}
+            - {name: ARK_OIDC_CLIENT_ID, value: "tuxbuddy-ark"}
+            - {name: ARK_MANAGE_URL, value: "http://manage-service.manage.svc.cluster.local:18080"}
+            - {name: ARK_SYNC_INTERVAL, value: "5m"}
+            - {name: ARK_DB_DSN, value: "/app/data/ark.db"}
+            - name: ARK_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: ark-oidc, key: ARK_OIDC_CLIENT_SECRET}
+            - name: ARK_MANAGE_API_KEY
+              valueFrom:
+                secretKeyRef: {name: ark-manage, key: ARK_MANAGE_API_KEY}
+          volumeMounts:
+            - {name: data, mountPath: /app/data}
+            - {name: tmp, mountPath: /tmp}
+          resources:
+            requests: {cpu: 30m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: ark-data}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ark
+  namespace: ark
+spec:
+  selector: {app: ark}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ark
+  namespace: ark
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [ark.example.org]
+      secretName: ark-tls
+  rules:
+    - host: ark.example.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ark
+                port: {name: http}

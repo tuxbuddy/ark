@@ -66,11 +66,24 @@ func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Auth, error) {
 	}
 	a.realm = hash(cfg.Issuer + "\x00" + cfg.ClientID)
 	a.client = &http.Client{Timeout: 10 * time.Second}
-	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, a.client), cfg.Issuer)
+	if cfg.OIDCTransportOrigin != "" {
+		issuer, err := url.Parse(cfg.Issuer)
+		if err != nil {
+			return nil, err
+		}
+		target, err := url.Parse(cfg.OIDCTransportOrigin)
+		if err != nil || target.Scheme != "https" || target.Host == "" {
+			return nil, errors.New("invalid HTTPS transport origin")
+		}
+		a.client.Transport = &oidcTransport{issuer: issuer, target: target, base: http.DefaultTransport}
+		a.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	clientCtx := oidc.ClientContext(ctx, a.client)
+	provider, err := oidc.NewProvider(clientCtx, cfg.Issuer)
 	if err != nil {
 		return nil, err
 	}
-	a.verifier = provider.Verifier(&oidc.Config{ClientID: cfg.ClientID, SupportedSigningAlgs: []string{oidc.RS256}})
+	a.verifier = provider.VerifierContext(clientCtx, &oidc.Config{ClientID: cfg.ClientID, SupportedSigningAlgs: []string{oidc.RS256}})
 	a.oauth = oauth2.Config{Endpoint: provider.Endpoint(), ClientID: cfg.ClientID, ClientSecret: cfg.Secret,
 		RedirectURL: cfg.Origin + prefix + "/callback", Scopes: []string{oidc.ScopeOpenID, "profile", "email"}}
 	var meta struct {
@@ -230,7 +243,7 @@ func (a *Auth) logout(ctx context.Context, c *app.RequestContext) {
 	next := "/"
 	u, err := url.Parse(a.endSession)
 	state, e := uidgen.RandomHexE(24)
-	if err == nil && e == nil && u.Scheme == "https" && u.Host != "" {
+	if err == nil && e == nil && a.allowedLogoutURL(u) {
 		q := u.Query()
 		q.Set("client_id", a.cfg.ClientID)
 		q.Set("state", state)
