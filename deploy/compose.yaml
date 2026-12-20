@@ -1,0 +1,25 @@
+services:
+  ark:
+    image: ${ARK_IMAGE:-ark:0.1.0}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18086:18086"
+    environment:
+      ARK_ORIGIN: ${ARK_ORIGIN:?set the HTTPS origin of Ark}
+      ARK_OIDC_ISSUER: ${ARK_OIDC_ISSUER:?set the Zeus issuer}
+      ARK_OIDC_CLIENT_ID: ${ARK_OIDC_CLIENT_ID:?set the Ark client ID}
+      ARK_OIDC_CLIENT_SECRET: ${ARK_OIDC_CLIENT_SECRET:?provide the client secret}
+      ARK_DB_DRIVER: ${ARK_DB_DRIVER:-sqlite}
+      ARK_DB_DSN: ${ARK_DB_DSN:-}
+      ARK_MANAGE_URL: ${ARK_MANAGE_URL:-}
+      ARK_MANAGE_API_KEY: ${ARK_MANAGE_API_KEY:-}
+      ARK_SYNC_INTERVAL: ${ARK_SYNC_INTERVAL:-5m}
+    volumes:
+      - ark-data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18086/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  ark-data:

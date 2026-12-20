@@ -1,0 +1,162 @@
+// Package cmdb owns the inventory, attribution graph and audit trail.
+package cmdb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"github.com/oekit/gormx"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
+)
+
+type Problem struct {
+	Status        int
+	Code, Message string
+}
+
+func (p *Problem) Error() string         { return p.Message }
+func Bad(message string) *Problem        { return &Problem{400, "invalid_request", message} }
+func Conflict(code, msg string) *Problem { return &Problem{409, code, msg} }
+
+var ErrMissing = &Problem{404, "not_found", "资产或关系不存在"}
+
+type CIType struct {
+	ID       uint   `json:"id"`
+	Code     string `gorm:"size:32;not null;uniqueIndex" json:"code"`
+	Name     string `gorm:"size:64;not null" json:"name"`
+	AutoSync bool   `json:"auto_sync"`
+	Count    int64  `gorm:"-" json:"count"`
+}
+
+func (CIType) TableName() string { return "ci_type" }
+
+type Attrs map[string]any
+type CI struct {
+	ID          uint       `json:"id"`
+	TypeID      uint       `gorm:"not null;uniqueIndex:ux_type_name" json:"-"`
+	Model       CIType     `gorm:"foreignKey:TypeID" json:"-"`
+	Type        string     `gorm:"-" json:"type"`
+	Name        string     `gorm:"size:191;not null;uniqueIndex:ux_type_name" json:"name"`
+	Attributes  Attrs      `gorm:"serializer:json;type:json;not null" json:"attributes"`
+	IP          string     `gorm:"size:64;index" json:"-"`
+	ExternalKey *string    `gorm:"size:255;uniqueIndex" json:"-"`
+	Status      string     `gorm:"size:16;not null;index" json:"status"`
+	Discovered  bool       `json:"discovered"`
+	FirstSeen   *time.Time `json:"first_seen"`
+	LastSeen    *time.Time `json:"last_seen"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	Parents     []Ref      `gorm:"-" json:"parents,omitempty"`
+}
+
+func (CI) TableName() string { return "ci" }
+
+type Ref struct {
+	ID   uint   `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+type Relation struct {
+	ID        uint      `json:"id"`
+	SrcID     uint      `gorm:"column:src_ci_id;not null;uniqueIndex:ux_link" json:"src_ci_id"`
+	DstID     uint      `gorm:"column:dst_ci_id;not null;uniqueIndex:ux_link;index" json:"dst_ci_id"`
+	Kind      string    `gorm:"size:32;uniqueIndex:ux_link;not null" json:"kind"`
+	Source    CI        `gorm:"foreignKey:SrcID" json:"-"`
+	Target    CI        `gorm:"foreignKey:DstID" json:"-"`
+	Src       Ref       `gorm:"-" json:"src"`
+	Dst       Ref       `gorm:"-" json:"dst"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (Relation) TableName() string { return "ci_relation" }
+
+type Change struct {
+	ID        uint      `json:"id"`
+	CIID      uint      `gorm:"column:ci_id;not null;index:idx_ci_time" json:"ci_id"`
+	CIName    string    `gorm:"size:191" json:"ci_name"`
+	Field     string    `gorm:"size:160" json:"field"`
+	Old       string    `gorm:"type:longtext" json:"old_value"`
+	New       string    `gorm:"type:longtext" json:"new_value"`
+	Source    string    `gorm:"size:16" json:"source"`
+	Actor     string    `gorm:"size:512" json:"actor"`
+	CreatedAt time.Time `gorm:"index:idx_ci_time" json:"created_at"`
+}
+
+func (Change) TableName() string { return "ci_change_log" }
+
+type Store struct {
+	db    *gorm.DB
+	types map[string]CIType
+	codes map[uint]string
+}
+
+func Open(driver, dsn string) (*gorm.DB, error) {
+	var dialect gorm.Dialector
+	pool := gormx.WithConnectionPool(12, 4, 15*time.Minute)
+	switch driver {
+	case "mysql":
+		dialect = mysql.Open(dsn)
+	case "sqlite":
+		dialect = sqlite.Open(dsn)
+		pool = gormx.WithConnectionPool(1, 1, 0)
+	default:
+		return nil, fmt.Errorf("unsupported database driver %q", driver)
+	}
+	db, err := gormx.Open(dialect, pool, gormx.WithLogger(logger.Discard), gormx.WithGormOptions(&gorm.Config{TranslateError: true}))
+	if err == nil && driver == "sqlite" {
+		err = db.Exec("PRAGMA foreign_keys = ON").Error
+	}
+	return db, err
+}
+
+func New(db *gorm.DB) (*Store, error) {
+	if err := db.AutoMigrate(&CIType{}, &CI{}, &Relation{}, &Change{}); err != nil {
+		return nil, err
+	}
+	s := &Store{db: db, types: map[string]CIType{}, codes: map[uint]string{}}
+	for _, t := range []CIType{{Code: "host", Name: "主机", AutoSync: true}, {Code: "cluster", Name: "集群"}, {Code: "app", Name: "应用"}, {Code: "owner", Name: "负责人"}} {
+		if err := db.Where("code = ?", t.Code).FirstOrCreate(&t).Error; err != nil {
+			return nil, err
+		}
+		s.types[t.Code] = t
+		s.codes[t.ID] = t.Code
+	}
+	return s, nil
+}
+
+// SQLite uses one connection. Lock the same category row on MySQL before any
+// reads so concurrent check-and-write transactions see a consistent graph.
+func (s *Store) write(ctx context.Context, f func(*gorm.DB) error) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "mysql" {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&CIType{}, s.types["host"].ID).Error; err != nil {
+				return err
+			}
+		}
+		return f(tx)
+	})
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return ErrMissing
+	case errors.Is(err, gorm.ErrDuplicatedKey):
+		return Conflict("duplicate", "同类型资产名称或关系已存在")
+	}
+	return err
+}
+
+func (s *Store) get(db *gorm.DB, id uint) (CI, error) {
+	var c CI
+	err := db.First(&c, id).Error
+	c.Type = s.codes[c.TypeID]
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = ErrMissing
+	}
+	return c, err
+}
+func (s *Store) ref(c CI) Ref { return Ref{c.ID, c.Name, s.codes[c.TypeID]} }

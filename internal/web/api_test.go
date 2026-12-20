@@ -1,0 +1,55 @@
+package web
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/cloudwego/hertz/pkg/common/ut"
+	"github.com/tuxbuddy/ark/internal/cmdb"
+	"github.com/tuxbuddy/ark/internal/config"
+	"github.com/tuxbuddy/ark/internal/identity"
+	"github.com/tuxbuddy/ark/internal/source"
+)
+
+func TestAPI(t *testing.T) {
+	cfg := config.Config{Demo: true, Addr: "127.0.0.1:18086"}
+	db, err := cmdb.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := db.DB()
+	defer pool.Close()
+	s, err := cmdb.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := identity.New(t.Context(), db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(cfg, s, source.New(s, "", ""), auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(method, path, body string, status int, fragment string) {
+		t.Helper()
+		r := ut.PerformRequest(h.Engine, method, "http://"+cfg.Addr+"/api/v1/"+path, &ut.Body{Body: strings.NewReader(body), Len: len(body)}, ut.Header{Key: "X-Ark-Request", Value: "1"})
+		if r.Code != status || !json.Valid(r.Body.Bytes()) || !strings.Contains(r.Body.String(), fragment) {
+			t.Fatalf("%d %s", r.Code, r.Body.String())
+		}
+	}
+	check("GET", "ci-types", "", 200, "auto_sync")
+	check("GET", "cis?page=-1", "", 400, "invalid_request")
+	check("POST", "cis", `{"type":"host","name":"x"}`, 409, "host_not_manual")
+	check("POST", "cis", `{"type":"owner","name":"u"}`, 200, `"id":1`)
+	check("POST", "cis", `{"type":"cluster","name":"c"}`, 200, `"id":2`)
+	check("POST", "cis/2/relations", `{"dst_ci_id":1}`, 200, "belongs_to")
+	check("POST", "cis/1/relations", `{"dst_ci_id":2}`, 409, "relation_cycle")
+	check("GET", "cis/1", "", 200, `"src_ci_id":2`)
+	check("GET", "cis?type=cluster", "", 200, `"parents"`)
+	check("PUT", "cis/2", `{"attributes":{"description":"prod"}}`, 200, "prod")
+	check("GET", "changes", "", 200, "attributes.description")
+	check("DELETE", "cis/2/relations/1", "", 200, `"code":0`)
+	check("POST", "sync", "", 409, "sync_disabled")
+}

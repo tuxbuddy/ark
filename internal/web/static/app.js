@@ -1,0 +1,685 @@
+"use strict";
+const $ = (sel) => document.querySelector(sel);
+const main = $("main"),
+  editor = $("#editor"),
+  drawer = $("#drawer");
+const paths = {
+  assets: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+  graph: "M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4",
+  history: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2",
+  host: "M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1",
+  cluster: "M12 2 5 6l7 4 7-4-7-4ZM5 6v7l7 4 7-4V6M12 10v7M3 16l9 5 9-5",
+  app: "M4 4h6v6H4zM14 14h6v6h-6zM4 14h6v6H4zM17 3v8m-4-4h8",
+  owner: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 20a8 6 0 0 1 16 0",
+  add: "M12 5v14M5 12h14",
+  close: "m6 6 12 12M6 18 18 6",
+  search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5",
+  sync: "M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14A9 9 0 0 1 5 18l-2-3m0 6v-6h6",
+  edit: "m4 16 12-12 4 4L8 20l-5 1 1-5ZM13 7l4 4",
+  left: "m15 5-7 7 7 7",
+  right: "m9 5 7 7-7 7",
+  down: "m6 9 6 6 6-6",
+  arrow: "M4 12h16m-6-6 6 6-6 6",
+  link: "M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 6a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
+  logout: "M10 4H4v16h6m-1-8h12m-6-6 6 6-6 6",
+  help: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 .5-1 2m0 3v.1",
+  check: "m5 12 4 4 10-10",
+  filter: "M3 6h18M6 12h12M9 18h6",
+};
+const icon = (key, n = 18) =>
+  `<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`;
+const titles = { assets: "资产台账", graph: "关系拓扑", history: "变更记录" };
+const labels = { host: "主机", cluster: "集群", app: "应用", owner: "负责人" };
+const fields = {
+  name: "名称",
+  status: "状态",
+  created: "创建资产",
+  belongs_to: "归属",
+  contains: "下属资产",
+  hostname: "主机名",
+  ip: "IP 地址",
+  os: "操作系统",
+  arch: "系统架构",
+  kernel: "内核版本",
+  cpu: "CPU 核数",
+  memory: "内存",
+  agent_version: "Agent 版本",
+  manage_host_id: "Manage 主机 ID",
+  last_heartbeat_at: "最近心跳",
+  manage_cluster_id: "来源集群 ID",
+  manage_project_id: "来源项目 ID",
+  description: "描述",
+  team: "团队",
+  contact: "联系方式",
+  note: "备注",
+};
+const esc = (v) =>
+  String(v ?? "").replace(
+    /[&<>"']/g,
+    (k) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        k
+      ],
+  );
+const text = (v) =>
+  typeof v === "object" ? JSON.stringify(v) : String(v ?? "");
+const date = (v) =>
+  !v ? "—" : new Date(v).toLocaleString("sv-SE", { hour12: false });
+const status = (v) => (v === "active" ? "在用" : "已退役");
+const badge = (t) => `<span class="badge ${t}">${icon(t, 17)}</span>`;
+const pill = (v) => `<span class="pill ${v}">${status(v)}</span>`;
+const btn = (action, content, id = "", cls = "") =>
+  `<button type="button" class="${cls}" data-do="${action}" data-id="${id}">${content}</button>`;
+const closeBtn = `<button class="icon" type="button" data-do="close" aria-label="关闭">${icon("close")}</button>`;
+const select = (opts, selected) =>
+  Object.entries(opts)
+    .map(
+      ([k, v]) =>
+        `<option value="${k}" ${selected === k ? "selected" : ""}>${esc(v)}</option>`,
+    )
+    .join("");
+const empty = (msg) => `<div class="empty">${icon("assets", 32)}${msg}</div>`;
+let me,
+  section,
+  selected,
+  types = [],
+  sync,
+  unassigned = 0,
+  noticeTimer,
+  searchTimer,
+  targetTimer,
+  viewSeq = 0,
+  detailSeq = 0;
+let filter = { type: "", status: "", q: "", pool: false },
+  page = 1,
+  perPage = 10,
+  graphID = 0;
+function toast(msg) {
+  const el = $("#toast");
+  el.hidden = false;
+  if (el.showPopover && !el.matches(":popover-open")) el.showPopover();
+  el.textContent = msg;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(
+    () => (el.hidePopover?.(), (el.hidden = true)),
+    3200,
+  );
+}
+function safe(fn) {
+  return async (...args) => {
+    try {
+      await fn(...args);
+    } catch (e) {
+      if (e.message) toast(e.message);
+    }
+  };
+}
+async function api(path, method = "GET", data) {
+  const res = await fetch("/api/v1/" + path, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Ark-Request": "1" },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  });
+  if (res.status === 401) {
+    editor.close();
+    drawer.close();
+    me = null;
+    loginPage();
+    throw Error("");
+  }
+  const json = await res.json();
+  if (!res.ok) throw Error(json.message || "请求失败");
+  return json.data;
+}
+function loginPage() {
+  $("nav").innerHTML = "";
+  $("#account").innerHTML = "";
+  const failed =
+    location.hash.includes("error=") ||
+    location.hash.startsWith("#/sso/callback");
+  main.innerHTML = `<section class="login panel"><img width="55" src="/mark.svg" alt=""><h1>${failed ? "登录未完成" : "登录 Ark CMDB"}</h1><p>${failed ? "授权已过期或被取消，请重新登录。" : "使用企业账号访问资产台账和关系拓扑。"}</p><a class="primary button" href="#/sso/redirect">统一身份登录 ${icon("arrow")}</a></section>`;
+}
+async function navigate() {
+  drawer.close();
+  editor.close();
+  clearTimeout(searchTimer);
+  const hash = location.hash.slice(2);
+  if (hash === "sso/redirect") {
+    main.innerHTML = empty("正在前往统一身份登录…");
+    location.replace("/api/v1/auth/oidc/login");
+    return;
+  }
+  if (!me) me = await api("auth/me");
+  if (hash.startsWith("sso/callback")) {
+    location.replace("#/assets");
+    return;
+  }
+  const [route, id] = hash.split("/");
+  section = Object.hasOwn(titles, route) ? route : "assets";
+  if (section === "graph") graphID = Number(id) || 0;
+  page = 1;
+  document.title = titles[section] + " · Ark CMDB";
+  $("nav").innerHTML = Object.entries(titles)
+    .map(
+      ([k, title]) =>
+        `<a href="#/${k}" class="${section === k ? "current" : ""}">${icon(k)}${title}</a>`,
+    )
+    .join("");
+  $("#account").innerHTML =
+    `${me.demo ? '<span class="demo">演示环境</span>' : ""}<button data-do="help" class="icon" aria-label="使用帮助">${icon("help", 20)}</button><span class="avatar">${esc(me.user.slice(0, 1))}</span><span class="username">${esc(me.user)}</span>${me.demo ? "" : `<button class="icon" data-do="logout" aria-label="退出登录">${icon("logout")}</button>`}`;
+  await refresh();
+}
+async function refresh() {
+  const seq = ++viewSeq;
+  const [models, state, pool] = await Promise.all([
+    api("ci-types"),
+    api("sync"),
+    api("cis?unassigned=true&page_size=1"),
+  ]);
+  if (seq !== viewSeq) return;
+  types = models;
+  sync = state;
+  unassigned = pool.total;
+  if (section === "graph") return graph(seq);
+  if (section === "history") return historyPage(seq);
+  const total = types.reduce((n, t) => n + t.count, 0);
+  main.innerHTML = `<div class="page-head"><h1>资产台账</h1><div class="actions">
+ ${btn("sync", icon("sync", 16) + (sync.running ? "同步中…" : "同步主机"), "", "secondary")}
+ ${btn("create", icon("add") + "新建资产", "", "primary")}</div></div>
+ <section class="cards">${types.map((t) => `<button data-do="type" data-id="${t.code}" aria-pressed="${filter.type === t.code}" class="panel card ${t.code}"><span>${t.name}</span><strong>${t.count}</strong><svg class="art" aria-hidden="true"><use href="/art.svg#${t.code}"/></svg></button>`).join("")}</section>
+ <section class="panel inventory"><div class="toolbar">
+ <div class="tabs">${btn("all", `全部资产 <small>${total}</small>`, "", !filter.pool && !filter.type ? "current" : "")}
+ ${filter.type ? btn("all", labels[filter.type] + icon("close", 14), "", "current") : ""}
+ ${btn("pool", `未归属主机 <small>${unassigned}</small>`, "", filter.pool ? "current" : "")}</div>
+ <div class="tools"><label class="search">${icon("search", 17)}<input id="search" type="search" aria-label="搜索资产" placeholder="搜索资产名称或 IP" value="${esc(filter.q)}"></label>
+ <label class="select">${icon("filter", 17)}<select id="status" aria-label="筛选状态" ${filter.pool ? "disabled" : ""}>${select({ "": "全部状态", active: "在用", retired: "已退役" }, filter.status)}</select>${icon("down", 14)}</label></div></div>
+ <div id="results"></div></section>
+ <div class="source-info">${icon("sync", 14)}${!sync.enabled ? (me.demo ? "演示数据仅保存在内存中" : "尚未配置 Manage 数据源") : sync.error || (sync.finished_at ? "最近同步于 " + date(sync.finished_at) : "正在等待首次同步")}</div>`;
+  await list();
+}
+function pager(p) {
+  const last = Math.max(1, Math.ceil(p.total / p.page_size));
+  const step = (n, content, dis, cls = "") =>
+    `<button data-do="page" class="step ${cls}" data-id="${n}" ${dis ? "disabled" : ""}>${content}</button>`;
+  const numbers = [...new Set([1, page - 1, page, page + 1, last])]
+    .filter((n) => n >= 1 && n <= last)
+    .sort((a, b) => a - b);
+  return `<footer><span>共 ${p.total} 条</span><div class="tools"><select id="size" aria-label="每页条数">${select({ 10: "10 条 / 页", 20: "20 条 / 页", 50: "50 条 / 页" }, String(perPage))}</select>
+ ${step(page - 1, icon("left", 15), page === 1)}
+ ${numbers.map((n, i) => (i && n > numbers[i - 1] + 1 ? "…" : "") + step(n, n, false, page === n ? "active" : "")).join("")}
+ ${step(page + 1, icon("right", 15), page === last)}</div></footer>`;
+}
+function info(c) {
+  const a = c.attributes;
+  if (c.type === "host")
+    return `<span class="ip">${esc(a.ip || "—")}</span> <span class="os">${esc(a.os)}</span>`;
+  return esc(
+    c.type === "owner"
+      ? [a.team, a.contact].filter(Boolean).join(" · ")
+      : a.description || "—",
+  );
+}
+function nameBtn(c) {
+  return btn("detail", badge(c.type) + `<b>${esc(c.name)}</b>`, c.id, "entity");
+}
+async function list() {
+  const seq = ++viewSeq;
+  const query = new URLSearchParams({
+    type: filter.type,
+    status: filter.status,
+    q: filter.q,
+    unassigned: filter.pool,
+    page,
+    page_size: perPage,
+  });
+  const p = await api("cis?" + query);
+  if (seq !== viewSeq) return;
+  const rows = p.list
+    .map(
+      (
+        c,
+      ) => `<tr><td>${nameBtn(c)}</td><td>${labels[c.type]}</td><td class="facts">${info(c)}</td>
+ <td>${c.parents?.map((r) => btn("detail", esc(r.name), r.id, "parent")).join(" ") || '<span class="muted">—</span>'}</td>
+ <td>${pill(c.status)}</td><td class="source">${icon(c.discovered ? "sync" : "edit", 14)} ${c.discovered ? "自动同步" : "手工录入"}</td><td class="date">${date(c.updated_at)}</td>
+ <td><div class="rowactions">${btn("detail", "详情", c.id, "link")}${btn("edit", "编辑", c.id, "link")}</div></td></tr>`,
+    )
+    .join("");
+  $("#results").innerHTML = rows
+    ? `<div class="scroll"><table><thead><tr>${["资产名称", "类型", "IP / 资产信息", "归属", "状态", "数据来源", "更新时间", "操作"].map((n) => `<th>${n}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>${pager(p)}`
+    : empty(
+        filter.q || filter.type || filter.pool || filter.status
+          ? "暂无符合筛选条件的资产"
+          : "还没有资产。同步主机或新建集群、应用和负责人。",
+      );
+}
+function display(k, v) {
+  if (k === "memory" && Number(v) > 0)
+    return (
+      (Number(v) / 1048576).toLocaleString("zh-CN", {
+        maximumFractionDigits: 2,
+      }) + " GiB"
+    );
+  if (k === "last_heartbeat_at") return v > 0 ? date(v * 1000) : "—";
+  if (k === "status") return status(v);
+  return text(v) || "—";
+}
+function changeValue(c, key) {
+  const v = c[key];
+  if (!v) return "—";
+  if (c.field.startsWith("attributes.")) {
+    try {
+      return esc(display(c.field.slice(11), JSON.parse(v)));
+    } catch {}
+  }
+  return esc(display(c.field, v));
+}
+function changeTitle(c) {
+  const key = c.field.replace(/^attributes\./, "");
+  return esc(Object.hasOwn(fields, key) ? fields[key] : key);
+}
+function changeSource(c) {
+  return esc(c.actor) + " · " + (c.source === "sync" ? "同步" : "手工");
+}
+async function historyPage(seq) {
+  const p = await api(`changes?page=${page}&page_size=${perPage}`);
+  if (viewSeq !== seq) return;
+  main.innerHTML = `<div class="page-head"><h1>变更记录</h1>${btn("reload", icon("sync", 16) + "刷新", "", "secondary")}</div>
+ <section class="panel">${!p.total ? empty("暂无记录") : `<div class="scroll"><table class="history"><thead><tr><th>变更时间</th><th>资产名称</th><th>字段</th><th>变更前</th><th>变更后</th><th>操作人 / 来源</th></tr></thead><tbody>${p.list.map((c) => `<tr><td class="date">${date(c.created_at)}</td><td>${btn("detail", esc(c.ci_name), c.ci_id, "link")}</td><td>${changeTitle(c)}</td><td>${changeValue(c, "old_value")}</td><td>${changeValue(c, "new_value")}</td><td>${changeSource(c)}</td></tr>`).join("")}</tbody></table></div>${pager(p)}`}</section>`;
+}
+function relationRows(c, incoming) {
+  const rows = c.relations.filter((r) =>
+    incoming ? r.dst_ci_id === c.id : r.src_ci_id === c.id,
+  );
+  return `<h3>${incoming ? "下属资产" : "归属目标"} · ${rows.length}</h3>${rows.map((r) => `<div class="related">${nameBtn(incoming ? r.src : r.dst)}${btn("unlink", "解除", r.id, "subtle")}</div>`).join("") || '<p class="muted">暂无关联</p>'}`;
+}
+async function detail(id, tab = "info") {
+  const seq = ++detailSeq;
+  const c = await api("cis/" + id);
+  if (detailSeq !== seq) return;
+  selected = c;
+  const tabs = {
+    info: "基本信息",
+    relations: "关联关系 " + c.relations.length,
+    changes: "变更记录",
+  };
+  let body = "";
+  if (tab === "info") {
+    const attrs = { ...c.attributes };
+    body = `<h3>资产属性</h3><dl>${
+      Object.entries(attrs)
+        .map(
+          ([k, v]) =>
+            `<dt>${esc(Object.hasOwn(fields, k) ? fields[k] : k)}</dt><dd>${esc(display(k, v))}</dd>`,
+        )
+        .join("") || "<dt>暂无属性</dt>"
+    }</dl>
+ <h3>来源信息</h3><dl><dt>资产编号</dt><dd>CI-${c.id}</dd><dt>数据来源</dt><dd>${c.discovered ? "Manage 自动同步" : "手工录入"}</dd>
+ <dt>创建时间</dt><dd>${date(c.created_at)}</dd><dt>更新时间</dt><dd>${date(c.updated_at)}</dd>${c.discovered ? `<dt>最近采集</dt><dd>${date(c.last_seen)}</dd>` : ""}</dl>`;
+  } else if (tab === "relations") {
+    body = `${btn("addlink", icon("add") + "添加归属", c.id, "secondary")}${relationRows(c, false)}${relationRows(c, true)}`;
+  } else {
+    body =
+      c.changes
+        .map(
+          (log) =>
+            `<div class="event"><strong>${changeTitle(log)}</strong><div>${changeValue(log, "old_value")} ${icon("arrow", 14)} ${changeValue(log, "new_value")}</div><small>${date(log.created_at)} · ${changeSource(log)}</small></div>`,
+        )
+        .join("") || empty("暂无变更记录");
+  }
+  drawer.innerHTML = `<div class="dialog-head"><h2>资产详情</h2>${closeBtn}</div>
+ <div class="subject">${badge(c.type)}<div><h2>${esc(c.name)}</h2><span>${labels[c.type]}</span> ${pill(c.status)}</div></div>
+ <div class="tabs">${Object.entries(tabs)
+   .map(([k, v]) => btn("tab", v, k, k === tab ? "current" : ""))
+   .join("")}</div><section class="inside">${body}</section>
+ <div class="dialog-foot">${btn("graph", icon("graph", 16) + "查看拓扑", id, "secondary")}${btn("edit", icon("edit", 16) + "编辑资产", id, "primary")}</div>`;
+  if (!drawer.open) drawer.showModal();
+  drawer.scrollTop = 0;
+}
+
+function modal(title, body, submit, save = "保存") {
+  editor.innerHTML = `<form><div class="dialog-head"><h2>${title}</h2>${closeBtn}</div><div class="formbody">${body}<div class="error" role="alert"></div></div><div class="dialog-foot"><button type="button" class="secondary" data-do="close">取消</button><button class="primary">${save}</button></div></form>`;
+  const form = $("#editor form");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const confirm = $("#editor .primary");
+    confirm.disabled = true;
+    try {
+      await submit(new FormData(form));
+    } catch (e) {
+      $("#editor .error").textContent = e.message;
+    } finally {
+      confirm.disabled = false;
+    }
+  };
+  if (!editor.open) editor.showModal();
+}
+function customFields(type, attrs) {
+  const keys =
+    type === "owner"
+      ? ["team", "contact"]
+      : type === "host"
+        ? ["note"]
+        : ["description"];
+  return keys
+    .map(
+      (k) =>
+        `<label>${fields[k]}${k === "note" || k === "description" ? `<textarea name="${k}" rows="4" maxlength="2000">${esc(attrs[k])}</textarea>` : `<input name="${k}" maxlength="200" value="${esc(attrs[k])}">`}</label>`,
+    )
+    .join("");
+}
+async function edit(id) {
+  const c = id ? await api("cis/" + id) : null;
+  const type =
+    c?.type ||
+    (filter.type && filter.type !== "host" ? filter.type : "cluster");
+  const attrs = c?.attributes || {};
+  modal(
+    c ? "编辑资产" : "新建资产",
+    `<label>资产类型<select name="type" ${c ? "disabled" : ""}>${select(c ? labels : { cluster: "集群", app: "应用", owner: "负责人" }, type)}</select></label>
+ <label>资产名称<input name="name" required maxlength="191" placeholder="请输入资产名称" value="${esc(c?.name)}" ${c?.discovered ? "disabled" : ""}></label>
+ <label>状态<select name="status">${select({ active: "在用", retired: "已退役" }, c?.status)}</select></label>
+ <div id="custom">${customFields(type, attrs)}</div>`,
+    async (form) => {
+      const { name, type, status, ...values } = Object.fromEntries(form);
+      const data = {
+        status,
+        attributes: c?.discovered ? values : { ...attrs, ...values },
+      };
+      if (!c?.discovered) data.name = name;
+      if (!c) data.type = type;
+      const saved = await api(
+        c ? "cis/" + id : "cis",
+        c ? "PUT" : "POST",
+        data,
+      );
+      editor.close();
+      await refresh();
+      if (drawer.open || !c) await detail(saved.id);
+      toast(c ? "资产已更新" : "资产已创建");
+    },
+    c ? "保存修改" : "创建资产",
+  );
+  $("#editor select[name=type]").onchange = (e) => {
+    $("#custom").innerHTML = customFields(e.target.value, {});
+  };
+}
+function pickTarget(onPick, except = 0) {
+  const scope = editor.open ? editor : main;
+  const s = scope.querySelector(".target-search"),
+    result = scope.querySelector(".targets"),
+    type = scope.querySelector(".target-type");
+  let seq = 0,
+    num = 1;
+  const load = async () => {
+    const ticket = ++seq;
+    const p = await api(
+      "cis?" +
+        new URLSearchParams({
+          q: s.value,
+          type: type.value,
+          page: num,
+          page_size: 10,
+        }),
+    );
+    if (ticket !== seq || !result.isConnected) return;
+    const candidates = p.list.filter((c) => c.id !== except);
+    result.innerHTML =
+      (candidates
+        .map(
+          (c) =>
+            `<button type="button" data-target="${c.id}">${badge(c.type)}<span>${esc(c.name)}</span><small>${labels[c.type]}</small></button>`,
+        )
+        .join("") || '<p class="muted">暂无可选资产</p>') +
+      (p.total > 10
+        ? `<div class="pickpages"><button type="button" data-step="-1" ${num === 1 ? "disabled" : ""}>上一页</button>${num}<button type="button" data-step="1" ${num * 10 >= p.total ? "disabled" : ""}>下一页</button></div>`
+        : "");
+  };
+  result.onclick = (e) => {
+    const item = e.target.closest("button");
+    if (item?.dataset.step) {
+      num += Number(item.dataset.step);
+      safe(load)();
+      return;
+    }
+    if (!item?.dataset.target) return;
+    result.querySelector(".chosen")?.classList.remove("chosen");
+    item.classList.add("chosen");
+    onPick(Number(item.dataset.target), item.querySelector("span").textContent);
+  };
+  type.onchange = () => {
+    num = 1;
+    safe(load)();
+  };
+  s.oninput = () => {
+    num = 1;
+    clearTimeout(targetTimer);
+    targetTimer = setTimeout(safe(load), 200);
+  };
+  safe(load)();
+}
+function picker(type = "") {
+  return `<div class="picker"><div class="pickfilter"><input class="target-search" type="search" aria-label="搜索目标资产" placeholder="按名称或 IP 搜索"><select aria-label="目标类型" class="target-type">${select({ "": "全部类型", ...labels }, type)}</select></div><div class="targets"></div></div>`;
+}
+async function relationChanged(c) {
+  editor.close();
+  await refresh();
+  if (drawer.open) await detail(c.id, "relations");
+  toast("归属关系已更新");
+}
+function addLink(c) {
+  let id;
+  modal(
+    "添加归属",
+    `<p class="hint">${esc(c.name)} → <strong id="chosen">请选择归属目标</strong></p>${picker(c.type === "cluster" ? "owner" : c.type === "owner" ? "" : "cluster")}`,
+    async () => {
+      if (!id) throw Error("请先选择目标资产");
+      await api("cis/" + c.id + "/relations", "POST", { dst_ci_id: id });
+      await relationChanged(c);
+    },
+    "确认添加",
+  );
+  pickTarget((v, name) => {
+    id = v;
+    $("#chosen").textContent = name;
+  }, c.id);
+}
+function unlink(id) {
+  const c = selected,
+    r = c.relations.find((r) => r.id === id);
+  modal(
+    "解除归属",
+    `<p>确认解除「${esc(r.src.name)}」与「${esc(r.dst.name)}」的归属关系？两项资产均会保留。</p>`,
+    async () => {
+      await api(`cis/${r.src_ci_id}/relations/${id}`, "DELETE");
+      await relationChanged(c);
+    },
+    "确认解除",
+  );
+}
+function node(r, center = false) {
+  return btn(
+    center ? "detail" : "focus",
+    badge(r.type) +
+      `<span><b>${esc(r.name)}</b><small>${labels[r.type]}</small></span>`,
+    r.id,
+    "node" + (center ? " focus" : ""),
+  );
+}
+async function graph(seq) {
+  if (!graphID) {
+    const p = await api(
+      "cis?page_size=1" +
+        (types.some((t) => t.code === "cluster" && t.count)
+          ? "&type=cluster"
+          : ""),
+    );
+    graphID = p.list[0]?.id;
+  }
+  const c = graphID ? await api("cis/" + graphID) : null;
+  if (viewSeq !== seq) return;
+  const left =
+      c?.relations.filter((r) => r.dst_ci_id === c.id).map((r) => r.src) || [],
+    right = c?.parents || [];
+  function column(refs) {
+    return refs.length
+      ? refs.map((r) => `<div class="branch">${node(r)}</div>`).join("")
+      : '<span class="muted">暂无关联</span>';
+  }
+  main.innerHTML = `<div class="page-head"><h1>关系拓扑</h1>${c ? btn("addlink", icon("add") + "添加归属", c.id, "primary") : ""}</div>
+ <div class="topology"><aside class="panel"><h2>定位资产</h2>${picker()}</aside><section class="panel canvas">
+ ${
+   !c
+     ? empty("暂无资产，请先前往资产台账建档")
+     : `<div class="graphbar"><strong>${esc(c.name)}</strong> ${btn("detail", icon("edit", 15) + "管理关系", c.id, "link manage")}</div>
+ <div class="scroll"><div class="graphlabels"><span>下属资产 · ${left.length}</span><span>当前资产</span><span>归属目标 · ${right.length}</span></div>
+ <div class="tree"><div class="children">${column(left)}</div><div class="center ${left.length ? "hasleft" : ""} ${right.length ? "hasright" : ""}">${node(c, true)}</div><div class="parents">${column(right)}</div></div></div>`
+ }
+ </section></div>`;
+  pickTarget((v) => goGraph(v));
+}
+function goGraph(id) {
+  drawer.close();
+  if (location.hash === "#/graph/" + id) return safe(refresh)();
+  location.hash = "/graph/" + id;
+}
+function showSync() {
+  const stats = sync.finished_at
+    ? `<p>上次同步 · ${date(sync.finished_at)}</p><p>新增 ${sync.created}　更新 ${sync.updated}　无变化 ${sync.unchanged}　跳过 ${sync.skipped}</p>`
+    : "";
+  modal(
+    "同步主机",
+    sync.enabled
+      ? `<p>将从 Manage 拉取主机清单，保留手工备注、状态和归属。清单中缺失的主机会保留在台账中。</p>${stats}<p>${esc(sync.error)}</p>`
+      : me.demo
+        ? "<p>当前为本机演示环境，已载入 24 台示例主机。演示模式不会连接真实 Manage 服务。</p>"
+        : "<p>请在服务端配置 ARK_MANAGE_URL 和只读服务账号的 ARK_MANAGE_API_KEY，重启后启用同步。</p>",
+    async () => {
+      if (!sync.enabled) {
+        editor.close();
+        return;
+      }
+      $("#editor .primary").textContent = "同步中…";
+      try {
+        const r = await api("sync", "POST");
+        editor.close();
+        await refresh();
+        toast(
+          `同步完成，新增 ${r.created}，更新 ${r.updated}，跳过 ${r.skipped}`,
+        );
+      } finally {
+        $("#editor .primary").textContent = "开始同步";
+      }
+    },
+    sync.enabled ? "开始同步" : "知道了",
+  );
+}
+function help() {
+  modal(
+    "使用 Ark CMDB",
+    `<p>主机由 Manage 自动同步。集群、应用和负责人可以在资产台账中手工创建。</p><p>点击资产名称，在「关联关系」中添加归属。通常先为集群指定负责人，再把主机和应用分配给集群。</p><p>在关系拓扑中点击左右两侧节点，可以沿归属关系逐级查看。变更记录保留字段和归属的调整历史。</p>${me.demo ? "<p>演示数据仅供试用，重启服务后重置。</p>" : ""}`,
+    () => editor.close(),
+    "知道了",
+  );
+}
+document.addEventListener(
+  "click",
+  safe(async (e) => {
+    const b = e.target.closest("[data-do]");
+    if (!b) return;
+    const action = b.dataset.do,
+      k = b.dataset.id,
+      id = Number(k);
+    switch (action) {
+      case "close":
+        b.closest("dialog").close();
+        break;
+      case "type":
+      case "all":
+      case "pool":
+        filter = {
+          ...filter,
+          type: action === "type" && filter.type !== k ? k : "",
+          pool: action === "pool",
+          status: action === "pool" ? "" : filter.status,
+        };
+        page = 1;
+        await refresh();
+        break;
+      case "page":
+        page = id;
+        await refresh();
+        break;
+      case "detail":
+        await detail(id, b.classList.contains("manage") ? "relations" : "info");
+        break;
+      case "edit":
+      case "create":
+        await edit(id);
+        break;
+      case "tab":
+        await detail(selected.id, k);
+        break;
+      case "addlink":
+        addLink(await api("cis/" + id));
+        break;
+      case "unlink":
+        unlink(id);
+        break;
+      case "focus":
+      case "graph":
+        goGraph(id);
+        break;
+      case "sync":
+        showSync();
+        break;
+      case "reload":
+        await refresh();
+        break;
+      case "help":
+        help();
+        break;
+      case "logout": {
+        const r = await api("auth/logout", "POST");
+        location.assign(r.next);
+        break;
+      }
+    }
+  }),
+);
+document.addEventListener("input", (e) => {
+  if (e.target.id === "search") {
+    filter.q = e.target.value;
+    page = 1;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(safe(list), 200);
+  }
+});
+document.addEventListener(
+  "change",
+  safe(async (e) => {
+    if (e.target.id === "status") {
+      filter.status = e.target.value;
+      page = 1;
+      await list();
+    }
+    if (e.target.id === "size") {
+      perPage = Number(e.target.value);
+      page = 1;
+      await refresh();
+    }
+  }),
+);
+for (const d of [drawer, editor])
+  d.addEventListener("click", (e) => {
+    const box = d.getBoundingClientRect();
+    if (
+      e.target === d &&
+      (e.clientX < box.left ||
+        e.clientX > box.right ||
+        e.clientY < box.top ||
+        e.clientY > box.bottom)
+    )
+      d.close();
+  });
+window.addEventListener("hashchange", safe(navigate));
+safe(navigate)();

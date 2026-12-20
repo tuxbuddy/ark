@@ -1,0 +1,65 @@
+package config
+
+import (
+	"errors"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Addr, Driver, DSN                string
+	Issuer, ClientID, Secret, Origin string
+	Endpoint, APIKey                 string
+	Interval                         time.Duration
+	Demo                             bool
+}
+
+func env(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+func validURL(raw string, https bool) bool {
+	u, e := url.Parse(raw)
+	return e == nil && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(raw, "?#\\") && (u.Scheme == "https" || (!https && u.Scheme == "http"))
+}
+func Load(demo bool) (Config, error) {
+	c := Config{Demo: demo, Addr: env("ARK_ADDR", "127.0.0.1:18086"), Driver: "sqlite", DSN: ":memory:"}
+	if demo {
+		if !strings.HasPrefix(c.Addr, "127.0.0.1:") {
+			return c, errors.New("demo requires a 127.0.0.1 listener")
+		}
+		return c, nil
+	}
+	c.Driver = env("ARK_DB_DRIVER", "sqlite")
+	c.DSN = os.Getenv("ARK_DB_DSN")
+	if c.Driver == "sqlite" && c.DSN == "" {
+		c.DSN = "data/ark.db"
+	}
+	if c.DSN == "" {
+		return c, errors.New("ARK_DB_DSN required")
+	}
+	c.Issuer = os.Getenv("ARK_OIDC_ISSUER")
+	c.ClientID = os.Getenv("ARK_OIDC_CLIENT_ID")
+	c.Secret = os.Getenv("ARK_OIDC_CLIENT_SECRET")
+	c.Origin = strings.TrimRight(os.Getenv("ARK_ORIGIN"), "/")
+	u, err := url.Parse(c.Origin)
+	if err != nil || !validURL(c.Origin, true) || u.Path != "" || !validURL(c.Issuer, true) || c.ClientID == "" || c.Secret == "" {
+		return c, errors.New("set ARK_ORIGIN (HTTPS), ARK_OIDC_ISSUER (HTTPS), ARK_OIDC_CLIENT_ID and ARK_OIDC_CLIENT_SECRET, or use -demo locally")
+	}
+	c.Endpoint = strings.TrimRight(os.Getenv("ARK_MANAGE_URL"), "/")
+	c.APIKey = os.Getenv("ARK_MANAGE_API_KEY")
+	if c.Endpoint != "" || c.APIKey != "" {
+		if !validURL(c.Endpoint, false) || c.APIKey == "" {
+			return c, errors.New("set both ARK_MANAGE_URL and ARK_MANAGE_API_KEY")
+		}
+	}
+	c.Interval, err = time.ParseDuration(env("ARK_SYNC_INTERVAL", "5m"))
+	if err != nil || c.Interval < time.Second {
+		return c, errors.New("invalid ARK_SYNC_INTERVAL")
+	}
+	return c, nil
+}

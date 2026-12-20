@@ -1,0 +1,67 @@
+# Ark CMDB
+
+Ark 是 tuxbuddy 组织下的独立轻量资产服务。使用 Go、Hertz、oekit 与 GORM，单个程序包含 API、同步任务和中文控制台。只通过 HTTP 读取 Manage，无需改动 manage-service、manage-agent 或 manage-frontend。
+
+![资产台账演示](docs/inventory.png)
+
+## 本机试用
+
+需要 Go 1.27。运行 `make demo`，打开 [本机资产台账](http://127.0.0.1:18086/)。端口冲突时可运行 `ARK_ADDR=127.0.0.1:18087 make demo`。演示仅接受指定的回环地址，数据库在内存中，不读取正式的数据库、Manage 或 Zeus 配置。重启恢复 24 台示例主机、4 个集群、8 个应用和 3 位负责人。
+
+1. 在「未归属主机」里选择 `worker-01`，进入「关联关系」，添加归属「生产集群」。
+2. 点「查看拓扑」，沿生产集群进入负责人。点当前节点可查看属性，也能从「管理关系」中解除归属。
+3. 回到主机编辑备注，在「变更记录」中检查修改前后的值和操作人。
+
+![以集群为中心的关系拓扑](docs/topology.png)
+
+## 正式部署
+
+按单实例部署。Zeus 负责登录，成功登录的用户均可读写全部资产。请在 Zeus 限制客户端授权范围。单一 Manage 数据源的只读服务账号能读到的主机清单，就是 Ark 的同步范围。Ark 不自动继承 Manage 用户的项目权限。
+
+1. 为 Ark 设置固定 HTTPS 入口，由同机反向代理转发到 `127.0.0.1:18086`。勿暴露演示进程或为写接口开启跨域访问。
+2. 在 Zeus 新建机密客户端，授权码模式、PKCE S256、RS256，范围为 `openid profile email`。若入口是 `https://ark.example.org`，按下表登记地址。确保 Ark 可访问 issuer、discovery、JWKS 和 token 端点，Zeus 可访问后端登出地址。
+3. 使用 Manage 服务账号的 `read` 密钥。将 [环境变量示例](configs/example.env) 复制为不入库的 `.env`，填写真实入口、issuer、客户端和密钥。建议使用 HTTPS 访问 Manage。两个 Manage 变量都留空时保持手工台账可用，禁用主机同步。
+4. 通过下方命令构建镜像、检查配置并启动。若未使用 Docker，运行 `make build` 后将同名环境变量注入 `./bin/ark`。程序直接读取进程环境，Compose 负责解析 env 文件。
+
+| Zeus 登记项 | 完整地址示例 |
+| --- | --- |
+| redirect_uris · 登录回调 | `https://ark.example.org/api/v1/auth/oidc/callback` |
+| redirect_uris · 退出回调 | `https://ark.example.org/api/v1/auth/oidc/logout/callback` |
+| backchannel_logout_uris | `https://ark.example.org/api/v1/auth/oidc/backchannel-logout` |
+
+```sh
+make image
+docker compose -f deploy/compose.yaml --env-file .env config -q
+docker compose -f deploy/compose.yaml --env-file .env up -d
+```
+
+镜像默认使用本机 CPU 架构，可用 `make image ARCH=amd64` 交叉构建 Linux amd64 镜像，或在目标架构机器上 `docker build -t ark:0.1.0 .`。若本机仍在运行演示，先停止演示释放端口。默认 SQLite 使用 `ark-data` 卷中的 `/app/data/ark.db`。MySQL 请指定独立空库和带 `parseTime=true` 的 DSN，使用 UTF-8，允许 Ark 创建表和索引。首次启动将自动迁移并注册四种模型。升级前备份数据库。
+
+## 数据口径
+
+- 主机来自 `GET /api/v1/agents?page=1&page_size=100`，使用 `X-API-Key`。首次启动立即拉取，默认每 5 分钟执行。单轮限时 2 分钟、清单上限 10 万条。失败可从控制台重试。最近同步摘要在内存中，重启后重置。
+- 主机用 Manage 的 `id` 识别，缺失时使用主机名和 IP 组合。来源 ID 按字符串保存，内存单位为 KiB，心跳为 Unix 秒。上游集群 ID 仅作来源属性，业务归属在 Ark 维护。来源清单缺失不会自动删除或退役资产。更换为另一个独立的 Manage 实例前请先隔离数据库，避免 ID 重用。
+- 手工创建集群、应用、负责人。采集主机仅可改状态、备注和关系。资产可以退役。未归属指没有任何出向归属的在用主机。
+- 归属方向为子项 → 父项，允许多个父项，拒绝自环和间接环。关系增删在两端记录。详情展示最近 100 条，全局记录可分页。只更新心跳和最近采集时间不会产生配置变更。
+- 拓扑展示当前节点的直接上下游，可以逐层点选。v1 保留固定模型，没有多租户、RBAC 或审批流程。设计取舍见 [实施记录](docs/design.md)。
+
+## API 和检查
+
+[OpenAPI 契约](docs/openapi.json) 与 [路由表](docs/routes.json) 从 [IDL](idl/openapi.yaml) 生成。修改 IDL 后执行 `make gen`。业务接口需要会话 Cookie，写请求同时携带 `X-Ark-Request: 1`。成功返回 `code: 0` 和 `data`，错误使用 HTTP 状态及字符串 `code`、`message`。
+
+| 路径 | 用途 |
+| --- | --- |
+| GET /healthz、GET /api/v1/openapi.json | 公开的存活探针和业务契约 |
+| GET /api/v1/auth/me、POST /api/v1/auth/logout | 当前身份、注销会话并返回统一退出地址 |
+| GET /api/v1/ci-types | 类型和全库计数 |
+| GET /api/v1/cis?type=host&unassigned=true | 未归属主机，另支持 status、q 前缀、page、page_size |
+| POST /api/v1/cis | 新建，例如 `{"type":"cluster","name":"生产集群"}` |
+| GET、PUT /api/v1/cis/{id} | 查询详情或更新。手工资产传入 attributes 时整体替换，主机只合并 note |
+| POST /api/v1/cis/{id}/relations | 新建归属，例如 `{"dst_ci_id":28}` |
+| DELETE /api/v1/cis/{id}/relations/{rel_id} | 按源资产和关系 ID 解除归属 |
+| GET /api/v1/changes | 分页查询变更 |
+| GET、POST /api/v1/sync | 最近一次同步摘要或手动触发 |
+
+`make test` 运行竞态检查和 Go 静态检查。MySQL 用例默认跳过，设置 `ARK_TEST_MYSQL_DSN` 指向专用空测试库再运行 `go test -count=1 ./internal/cmdb -run TestMySQL`，用例会创建表并保留测试数据。
+
+正式验收时登录后核对主机总数和抽样 IP，连续同步两次确认没有重复建档，验证改备注和归属后再次同步仍保留。创建一条环路应返回 HTTP 409 和 `relation_cycle`。在 Zeus 注销后，用原会话访问 `/api/v1/auth/me` 应返回 401。

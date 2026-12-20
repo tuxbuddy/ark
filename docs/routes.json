@@ -1,0 +1,52 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/v1/changes",
+    "operationId": "changes"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ci-types",
+    "operationId": "types"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/cis",
+    "operationId": "list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/cis",
+    "operationId": "create"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/cis/:id",
+    "operationId": "detail"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/cis/:id",
+    "operationId": "update"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/cis/:id/relations",
+    "operationId": "link"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/cis/:id/relations/:rel_id",
+    "operationId": "unlink"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/sync",
+    "operationId": "syncStatus"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/sync",
+    "operationId": "syncNow"
+  }
+]

@@ -1,0 +1,126 @@
+package cmdb
+
+import (
+	"context"
+	"strings"
+
+	"gorm.io/gorm"
+)
+
+type Filter struct {
+	Type, Status, Q string
+	Unassigned      bool
+}
+type Page[T any] struct {
+	List  []T   `json:"list"`
+	Total int64 `json:"total"`
+	Page  int   `json:"page"`
+	Size  int   `json:"page_size"`
+}
+type Detail struct {
+	CI
+	Relations []Relation `json:"relations"`
+	Changes   []Change   `json:"changes"`
+}
+
+func (s *Store) Types(ctx context.Context) ([]CIType, error) {
+	var rows []struct {
+		TypeID uint
+		N      int64
+	}
+	err := s.db.WithContext(ctx).Model(&CI{}).Select("type_id, count(*) AS n").Group("type_id").Scan(&rows).Error
+	counts := map[uint]int64{}
+	for _, r := range rows {
+		counts[r.TypeID] = r.N
+	}
+	var out []CIType
+	for _, code := range []string{"host", "cluster", "app", "owner"} {
+		t := s.types[code]
+		t.Count = counts[t.ID]
+		out = append(out, t)
+	}
+	return out, err
+}
+func (s *Store) List(ctx context.Context, f Filter, page, size int) (Page[CI], error) {
+	p := Page[CI]{Page: page, Size: size}
+	db := s.db.WithContext(ctx)
+	q := db.Model(&CI{})
+	if f.Type != "" {
+		t, ok := s.types[f.Type]
+		if !ok {
+			return p, Bad("未知资产类型")
+		}
+		q = q.Where("type_id = ?", t.ID)
+	}
+	if f.Status != "" {
+		if f.Status != "active" && f.Status != "retired" {
+			return p, Bad("未知状态")
+		}
+		q = q.Where("status = ?", f.Status)
+	}
+	if f.Unassigned {
+		q = q.Where("type_id = ? AND status = 'active' AND NOT EXISTS (SELECT 1 FROM ci_relation r WHERE r.src_ci_id = ci.id)", s.types["host"].ID)
+	}
+	if str := strings.TrimSpace(f.Q); str != "" {
+		pattern := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(str) + "%"
+		q = q.Where("(name LIKE ? ESCAPE '!' OR ip LIKE ? ESCAPE '!')", pattern, pattern)
+	}
+	if err := q.Count(&p.Total).Error; err != nil {
+		return p, err
+	}
+	if err := q.Order("type_id, id").Limit(size).Offset((page - 1) * size).Find(&p.List).Error; err != nil {
+		return p, err
+	}
+	loc := map[uint]*CI{}
+	var ids []uint
+	for i := range p.List {
+		c := &p.List[i]
+		c.Type = s.codes[c.TypeID]
+		ids = append(ids, c.ID)
+		loc[c.ID] = c
+	}
+	if len(ids) > 0 {
+		var edges []Relation
+		if err := db.Where("src_ci_id IN ?", ids).Preload("Target", brief).Order("id").Find(&edges).Error; err != nil {
+			return p, err
+		}
+		for _, r := range edges {
+			c := loc[r.SrcID]
+			c.Parents = append(c.Parents, s.ref(r.Target))
+		}
+	}
+	return p, nil
+}
+func brief(q *gorm.DB) *gorm.DB { return q.Select("id", "type_id", "name") }
+
+func (s *Store) Detail(ctx context.Context, id uint) (d Detail, err error) {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		c, e := s.get(tx, id)
+		if e != nil {
+			return e
+		}
+		d.CI = c
+		if e = tx.Where("src_ci_id = ? OR dst_ci_id = ?", id, id).Preload("Source", brief).Preload("Target", brief).Order("id").Find(&d.Relations).Error; e != nil {
+			return e
+		}
+		for i := range d.Relations {
+			r := &d.Relations[i]
+			r.Src = s.ref(r.Source)
+			r.Dst = s.ref(r.Target)
+			if r.SrcID == id {
+				d.Parents = append(d.Parents, r.Dst)
+			}
+		}
+		return tx.Where("ci_id = ?", id).Order("id DESC").Limit(100).Find(&d.Changes).Error
+	})
+	return
+}
+func (s *Store) Changes(ctx context.Context, page, size int) (Page[Change], error) {
+	p := Page[Change]{Page: page, Size: size}
+	q := s.db.WithContext(ctx).Model(&Change{})
+	if err := q.Count(&p.Total).Error; err != nil {
+		return p, err
+	}
+	err := q.Order("id DESC").Limit(size).Offset((page - 1) * size).Find(&p.List).Error
+	return p, err
+}

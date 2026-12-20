@@ -1,0 +1,139 @@
+package cmdb
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"gorm.io/gorm"
+)
+
+type Edit struct {
+	Name       *string `json:"name"`
+	Status     *string `json:"status"`
+	Attributes Attrs   `json:"attributes"`
+}
+type Create struct {
+	Type string `json:"type"`
+	Edit
+}
+
+func apply(c *CI, in Edit) error {
+	if c.Discovered {
+		note, hasNote := in.Attributes["note"]
+		if in.Name != nil || len(in.Attributes) > 1 || (len(in.Attributes) == 1 && !hasNote) {
+			return Conflict("discovered_readonly", "采集主机只能编辑状态和备注")
+		}
+		if hasNote {
+			if _, ok := note.(string); !ok {
+				return Bad("备注须为文本")
+			}
+			c.Attributes = maps.Clone(c.Attributes)
+			c.Attributes["note"] = note
+		}
+	} else {
+		if in.Name != nil {
+			c.Name = strings.TrimSpace(*in.Name)
+		}
+		if in.Attributes != nil {
+			c.Attributes = in.Attributes
+		}
+	}
+	if in.Status != nil {
+		c.Status = *in.Status
+	}
+	if c.Status != "active" && c.Status != "retired" {
+		return Bad("状态无效")
+	}
+	if c.Name == "" || utf8.RuneCountInString(c.Name) > 191 {
+		return Bad("名称应为 1 到 191 个字符")
+	}
+	for k := range c.Attributes {
+		if len(k) > 128 || strings.TrimSpace(k) == "" {
+			return Bad("属性名无效")
+		}
+	}
+	return nil
+}
+
+func (s *Store) Create(ctx context.Context, actor string, in Create) (CI, error) {
+	t, ok := s.types[in.Type]
+	if !ok {
+		return CI{}, Bad("未知资产类型")
+	}
+	if t.Code == "host" {
+		return CI{}, Conflict("host_not_manual", "主机由 Manage 同步创建")
+	}
+	c := CI{Type: t.Code, TypeID: t.ID, Attributes: Attrs{}, Status: "active"}
+	if err := apply(&c, in.Edit); err != nil {
+		return CI{}, err
+	}
+	err := s.write(ctx, func(tx *gorm.DB) error { return insert(tx, &c, "manual", actor) })
+	return c, err
+}
+
+func (s *Store) Update(ctx context.Context, actor string, id uint, in Edit) (c CI, err error) {
+	err = s.write(ctx, func(tx *gorm.DB) error {
+		old, e := s.get(tx, id)
+		if e != nil {
+			return e
+		}
+		c = old
+		if e = apply(&c, in); e != nil {
+			return e
+		}
+		_, e = save(tx, old, &c, "manual", actor)
+		return e
+	})
+	return
+}
+
+func insert(tx *gorm.DB, c *CI, source, actor string) error {
+	if err := tx.Create(c).Error; err != nil {
+		return err
+	}
+	return tx.Create(&Change{CIID: c.ID, CIName: c.Name, Field: "created", New: c.Name, Source: source, Actor: actor}).Error
+}
+func value(a Attrs, k string) string {
+	v, ok := a[k]
+	if !ok {
+		return ""
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// Attribute values are JSON literals. Absence and the empty string differ.
+func save(tx *gorm.DB, old CI, c *CI, source, actor string) (bool, error) {
+	var changes []Change
+	add := func(field, before, after string) {
+		if before == after {
+			return
+		}
+		changes = append(changes, Change{CIID: c.ID, CIName: c.Name, Field: field, Old: before, New: after, Source: source, Actor: actor})
+	}
+	add("name", old.Name, c.Name)
+	add("status", old.Status, c.Status)
+	keys := maps.Clone(old.Attributes)
+	maps.Copy(keys, c.Attributes)
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		if source == "sync" && k == "last_heartbeat_at" {
+			continue
+		}
+		add("attributes."+k, value(old.Attributes, k), value(c.Attributes, k))
+	}
+	if len(changes) == 0 {
+		if source == "sync" {
+			// Keep updated_at meaningful even when a heartbeat refreshes.
+			return false, tx.Model(c).Select("LastSeen", "Attributes", "ExternalKey").UpdateColumns(c).Error
+		}
+		return false, nil
+	}
+	if err := tx.Save(c).Error; err != nil {
+		return false, err
+	}
+	return true, tx.Create(&changes).Error
+}

@@ -1,0 +1,275 @@
+openapi: 3.0.3
+info: {title: Ark CMDB, version: 0.1.0}
+security: [{session: []}]
+paths:
+  /api/v1/ci-types:
+    get:
+      operationId: types
+      summary: 四种资产类型和数量
+      responses:
+        '200':
+          description: 模型列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - {properties: {data: {type: array, items: {$ref: '#/components/schemas/CIType'}}}}
+        default: &err {$ref: '#/components/responses/Error'}
+  /api/v1/cis:
+    get:
+      operationId: list
+      summary: 资产列表
+      parameters:
+        - {in: query, name: type, schema: {$ref: '#/components/schemas/Type'}}
+        - {in: query, name: status, schema: {$ref: '#/components/schemas/Status'}}
+        - {in: query, name: q, description: 名称或 IP 前缀, schema: {type: string}}
+        - {in: query, name: unassigned, description: 仅在用且无归属的主机, schema: {type: boolean}}
+        - &page {in: query, name: page, schema: {type: integer, minimum: 1, default: 1, maximum: 1000000}}
+        - &size {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: 分页结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - properties:
+                      data:
+                        allOf:
+                          - {$ref: '#/components/schemas/Page'}
+                          - properties:
+                              list: {type: array, items: {$ref: '#/components/schemas/CI'}}
+        default: *err
+    post:
+      parameters:
+        - &writeHeader {in: header, name: X-Ark-Request, required: true, schema: {type: string, enum: ['1']}}
+      operationId: create
+      summary: 创建手工资产
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/Edit'}
+                - required: [type, name]
+                  properties:
+                    type: {type: string, enum: [cluster, app, owner]}
+      responses:
+        '200': &item
+          description: 资产记录
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - properties:
+                      data: {$ref: '#/components/schemas/CI'}
+        default: *err
+  /api/v1/cis/{id}:
+    parameters:
+      - &id {in: path, name: id, required: true, schema: {type: integer, minimum: 1}}
+    get:
+      operationId: detail
+      summary: 资产详情、双向关系和最近 100 条变更
+      responses:
+        '200':
+          description: 资产详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - properties:
+                      data:
+                        allOf:
+                          - {$ref: '#/components/schemas/CI'}
+                          - properties:
+                              relations: {type: array, items: {$ref: '#/components/schemas/Relation'}}
+                              changes: {type: array, items: {$ref: '#/components/schemas/Change'}}
+        default: *err
+    put:
+      parameters: [*writeHeader]
+      operationId: update
+      summary: 更新手工资产，采集主机仅允许 status 和 attributes.note
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Edit'}
+      responses:
+        '200': *item
+        default: *err
+  /api/v1/cis/{id}/relations:
+    parameters: [*id]
+    post:
+      parameters: [*writeHeader]
+      operationId: link
+      summary: 当前资产归属于目标资产
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dst_ci_id]
+              properties:
+                dst_ci_id: {type: integer, minimum: 1}
+                kind: {type: string, enum: [belongs_to], default: belongs_to}
+      responses:
+        '200':
+          description: 新增的关系
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - properties:
+                      data: {$ref: '#/components/schemas/Relation'}
+        default: *err
+  /api/v1/cis/{id}/relations/{rel_id}:
+    parameters:
+      - *id
+      - {in: path, name: rel_id, required: true, schema: {type: integer, minimum: 1}}
+    delete:
+      parameters: [*writeHeader]
+      operationId: unlink
+      summary: 按源资产和关系编号移除归属
+      responses:
+        '200': {description: 已解除, content: {application/json: {schema: {$ref: '#/components/schemas/OK'}}}}
+        default: *err
+  /api/v1/changes:
+    get:
+      operationId: changes
+      summary: 全局变更记录
+      parameters: [*page, *size]
+      responses:
+        '200':
+          description: 变更记录
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - properties:
+                      data:
+                        allOf:
+                          - {$ref: '#/components/schemas/Page'}
+                          - properties:
+                              list: {type: array, items: {$ref: '#/components/schemas/Change'}}
+        default: *err
+  /api/v1/sync:
+    get:
+      operationId: syncStatus
+      summary: 同步状态和最近一次执行结果
+      responses:
+        '200': &result
+          description: 同步摘要
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - properties:
+                      data: {$ref: '#/components/schemas/Sync'}
+        default: *err
+    post:
+      parameters: [*writeHeader]
+      operationId: syncNow
+      summary: 拉取主机清单
+      responses:
+        '200': *result
+        default: *err
+components:
+  securitySchemes:
+    session: {type: apiKey, in: cookie, name: ark_session, description: 写入时附加 X-Ark-Request 头，值为 1}
+  responses:
+    Error:
+      description: 请求失败
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code: {type: string, example: relation_cycle}
+              message: {type: string}
+  schemas:
+    OK:
+      type: object
+      properties:
+        code: {type: integer, enum: [0]}
+        message: {type: string}
+    Page:
+      type: object
+      properties:
+        page: {type: integer}
+        page_size: {type: integer}
+        total: {type: integer}
+    Type: {type: string, enum: [host, cluster, app, owner]}
+    Status: {type: string, enum: [active, retired]}
+    CIType:
+      type: object
+      properties:
+        id: {type: integer}
+        code: {$ref: '#/components/schemas/Type'}
+        name: {type: string}
+        auto_sync: {type: boolean}
+        count: {type: integer}
+    Edit:
+      type: object
+      properties:
+        name: {type: string, minLength: 1, maxLength: 191}
+        status: {$ref: '#/components/schemas/Status'}
+        attributes: {type: object, additionalProperties: true, description: 手工资产提交时整体替换，采集主机仅合并 note}
+    Ref:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        type: {$ref: '#/components/schemas/Type'}
+    CI:
+      allOf:
+        - {$ref: '#/components/schemas/Ref'}
+        - {$ref: '#/components/schemas/Edit'}
+        - properties:
+            discovered: {type: boolean}
+            first_seen: {type: string, format: date-time, nullable: true}
+            last_seen: {type: string, format: date-time, nullable: true}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+            parents: {type: array, items: {$ref: '#/components/schemas/Ref'}}
+    Relation:
+      type: object
+      properties:
+        id: {type: integer}
+        src_ci_id: {type: integer}
+        dst_ci_id: {type: integer}
+        src: {$ref: '#/components/schemas/Ref'}
+        dst: {$ref: '#/components/schemas/Ref'}
+        kind: {type: string, enum: [belongs_to]}
+        created_at: {type: string, format: date-time}
+    Change:
+      type: object
+      properties:
+        id: {type: integer}
+        ci_id: {type: integer}
+        ci_name: {type: string}
+        field: {type: string}
+        old_value: {type: string}
+        new_value: {type: string}
+        actor: {type: string}
+        source: {type: string, enum: [manual, sync]}
+        created_at: {type: string, format: date-time}
+    Sync:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        running: {type: boolean}
+        finished_at: {type: string, format: date-time, nullable: true}
+        created: {type: integer}
+        updated: {type: integer}
+        skipped: {type: integer}
+        unchanged: {type: integer}
+        error: {type: string}

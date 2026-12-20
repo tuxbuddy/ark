@@ -1,0 +1,883 @@
+{
+  "components": {
+    "responses": {
+      "Error": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "properties": {
+                "code": {
+                  "example": "relation_cycle",
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        },
+        "description": "请求失败"
+      }
+    },
+    "schemas": {
+      "CI": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Ref"
+          },
+          {
+            "$ref": "#/components/schemas/Edit"
+          },
+          {
+            "properties": {
+              "created_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "discovered": {
+                "type": "boolean"
+              },
+              "first_seen": {
+                "format": "date-time",
+                "nullable": true,
+                "type": "string"
+              },
+              "last_seen": {
+                "format": "date-time",
+                "nullable": true,
+                "type": "string"
+              },
+              "parents": {
+                "items": {
+                  "$ref": "#/components/schemas/Ref"
+                },
+                "type": "array"
+              },
+              "updated_at": {
+                "format": "date-time",
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CIType": {
+        "properties": {
+          "auto_sync": {
+            "type": "boolean"
+          },
+          "code": {
+            "$ref": "#/components/schemas/Type"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Change": {
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "ci_id": {
+            "type": "integer"
+          },
+          "ci_name": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "new_value": {
+            "type": "string"
+          },
+          "old_value": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "manual",
+              "sync"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Edit": {
+        "properties": {
+          "attributes": {
+            "additionalProperties": true,
+            "description": "手工资产提交时整体替换，采集主机仅合并 note",
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 191,
+            "minLength": 1,
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          }
+        },
+        "type": "object"
+      },
+      "OK": {
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Page": {
+        "properties": {
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "Ref": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/Type"
+          }
+        },
+        "type": "object"
+      },
+      "Relation": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dst": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "dst_ci_id": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "belongs_to"
+            ],
+            "type": "string"
+          },
+          "src": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "src_ci_id": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "Status": {
+        "enum": [
+          "active",
+          "retired"
+        ],
+        "type": "string"
+      },
+      "Sync": {
+        "properties": {
+          "created": {
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "unchanged": {
+            "type": "integer"
+          },
+          "updated": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "Type": {
+        "enum": [
+          "host",
+          "cluster",
+          "app",
+          "owner"
+        ],
+        "type": "string"
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "description": "写入时附加 X-Ark-Request 头，值为 1",
+        "in": "cookie",
+        "name": "ark_session",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "title": "Ark CMDB",
+    "version": "0.1.0"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/api/v1/changes": {
+      "get": {
+        "operationId": "changes",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "allOf": [
+                            {
+                              "$ref": "#/components/schemas/Page"
+                            },
+                            {
+                              "properties": {
+                                "list": {
+                                  "items": {
+                                    "$ref": "#/components/schemas/Change"
+                                  },
+                                  "type": "array"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "变更记录"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "全局变更记录"
+      }
+    },
+    "/api/v1/ci-types": {
+      "get": {
+        "operationId": "types",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "items": {
+                            "$ref": "#/components/schemas/CIType"
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "模型列表"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "四种资产类型和数量"
+      }
+    },
+    "/api/v1/cis": {
+      "get": {
+        "operationId": "list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "$ref": "#/components/schemas/Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "$ref": "#/components/schemas/Status"
+            }
+          },
+          {
+            "description": "名称或 IP 前缀",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "仅在用且无归属的主机",
+            "in": "query",
+            "name": "unassigned",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "allOf": [
+                            {
+                              "$ref": "#/components/schemas/Page"
+                            },
+                            {
+                              "properties": {
+                                "list": {
+                                  "items": {
+                                    "$ref": "#/components/schemas/CI"
+                                  },
+                                  "type": "array"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "分页结果"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "资产列表"
+      },
+      "post": {
+        "operationId": "create",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Edit"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "cluster",
+                          "app",
+                          "owner"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "name"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/CI"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "资产记录"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "创建手工资产"
+      }
+    },
+    "/api/v1/cis/{id}": {
+      "get": {
+        "operationId": "detail",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "allOf": [
+                            {
+                              "$ref": "#/components/schemas/CI"
+                            },
+                            {
+                              "properties": {
+                                "changes": {
+                                  "items": {
+                                    "$ref": "#/components/schemas/Change"
+                                  },
+                                  "type": "array"
+                                },
+                                "relations": {
+                                  "items": {
+                                    "$ref": "#/components/schemas/Relation"
+                                  },
+                                  "type": "array"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "资产详情"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "资产详情、双向关系和最近 100 条变更"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "update",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Edit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/CI"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "资产记录"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "更新手工资产，采集主机仅允许 status 和 attributes.note"
+      }
+    },
+    "/api/v1/cis/{id}/relations": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "link",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "dst_ci_id": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "default": "belongs_to",
+                    "enum": [
+                      "belongs_to"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "dst_ci_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/Relation"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "新增的关系"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "当前资产归属于目标资产"
+      }
+    },
+    "/api/v1/cis/{id}/relations/{rel_id}": {
+      "delete": {
+        "operationId": "unlink",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            },
+            "description": "已解除"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "按源资产和关系编号移除归属"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "in": "path",
+          "name": "rel_id",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      ]
+    },
+    "/api/v1/sync": {
+      "get": {
+        "operationId": "syncStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/Sync"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "同步摘要"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "同步状态和最近一次执行结果"
+      },
+      "post": {
+        "operationId": "syncNow",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/Sync"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "同步摘要"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "拉取主机清单"
+      }
+    }
+  },
+  "security": [
+    {
+      "session": []
+    }
+  ]
+}
