@@ -1,5 +1,7 @@
 # Ark 在 Kubernetes 上的部署
 
+Ark 由 [tuxbuddy/ark](https://github.com/tuxbuddy/ark) 独立构建与发布。使用本仓的镜像和专用存储，单独登记 Zeus 客户端。接入 Manage 时使用只读服务账号。
+
 [清单模板](../deploy/kubernetes.yaml) 适用于单副本 SQLite。固定使用 Recreate 更新，数据保留在独立的 ark-data PVC。删除命名空间或 PVC 可能删除本地卷。升级前备份 SQLite，回滚时保留卷并使用上一版镜像摘要。
 
 1. 创建独立的 ark 命名空间。准备镜像拉取 Secret regcred、证书 Secret ark-tls、客户端 Secret ark-oidc（ARK_OIDC_CLIENT_SECRET）和 Manage 只读服务账号 Secret ark-manage（ARK_MANAGE_API_KEY）。密钥由运行环境提供。

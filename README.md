@@ -1,6 +1,8 @@
 # Ark CMDB
 
-Ark 是 tuxbuddy 组织下的独立轻量资产服务。使用 Go、Hertz、oekit 与 GORM，单个程序包含 API、同步任务和中文控制台。只通过 HTTP 读取 Manage，无需改动 manage-service、manage-agent 或 manage-frontend。
+Ark 是 TuxBuddy 组织独立维护的轻量 CMDB，正式仓库为 [tuxbuddy/ark](https://github.com/tuxbuddy/ark)。Go 单个程序包含 API、同步任务和中文控制台。Manage 维护主机和环境，Ark 通过 HTTP 只读导入主机，在台账中维护集群、应用、负责人和变更历史。Zeus 提供登录。
+
+**与 Manage 的关系**　v0.1.0 保存来源部门和环境编号，业务关系仍需在 Ark 确认。Manage 内的归属卡片和环境自动关联尚在设计中。告警规则、通知和处置由 Manage 负责。数据口径与接入计划见[实施记录](docs/design.md)。
 
 ![资产台账演示](docs/inventory.png)
 
