@@ -1,4 +1,4 @@
-# Ark v0.2.0 实施记录
+# Ark v0.3.0 实施记录
 
 [tuxbuddy/ark](https://github.com/tuxbuddy/ark) 是 TuxBuddy 组织内独立维护和发布的轻量 CMDB。TuxBuddy 组织文档 `docs/specs/2026-12-19-cmdb-ark-design.md` 记录了服务边界和现有能力。首次使用从「导入主机 → 找出未归属项 → 分配集群 → 追溯负责人和变更」开始。
 

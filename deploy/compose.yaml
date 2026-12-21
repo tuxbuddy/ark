@@ -1,6 +1,6 @@
 services:
   ark:
-    image: ${ARK_IMAGE:-ark:0.2.0}
+    image: ${ARK_IMAGE:-ark:0.3.0}
     restart: unless-stopped
     ports:
       - "127.0.0.1:18086:18086"

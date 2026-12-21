@@ -2,7 +2,7 @@
 
 Ark 是 TuxBuddy 组织独立维护的轻量 CMDB，正式仓库为 [tuxbuddy/ark](https://github.com/tuxbuddy/ark)。Go 单个程序包含 API、同步任务和中文控制台。Manage 维护主机和环境，Ark 通过 HTTP 只读导入主机，在台账中维护集群、应用、负责人和变更历史。Zeus 提供登录。
 
-**与 Manage 的关系**　v0.2.0 可[开启部门和环境同步](docs/kubernetes.md#启用-manage-业务归属)，将同部门的业务归属提供给 Manage 主机列表、详情和告警。应用与负责人在 Ark 确认。告警规则、通知和处置由 Manage 负责。数据口径与接入计划见[实施记录](docs/design.md)。
+**与 Manage 的关系**　v0.2.0 起可[开启部门和环境同步](docs/kubernetes.md#启用-manage-业务归属)，将同部门的业务归属提供给 Manage 主机列表、详情和告警；v0.3.0 起控制台「同步主机」可按时间倒序撤回最近的未撤回同步批次（移除该批新增的托管关系并恢复被替换的关系，人工关系和变更历史保留）。应用与负责人在 Ark 确认。告警规则、通知和处置由 Manage 负责。数据口径与接入计划见[实施记录](docs/design.md)。
 
 ![资产台账演示](docs/inventory.png)
 
@@ -39,7 +39,7 @@ docker compose -f deploy/compose.yaml --env-file .env config -q
 docker compose -f deploy/compose.yaml --env-file .env up -d
 ```
 
-镜像默认使用本机 CPU 架构，可用 `make image ARCH=amd64` 交叉构建 Linux amd64 镜像，或在目标架构机器上 `docker build -t ark:0.2.0 .`。若本机仍在运行演示，先停止演示释放端口。默认 SQLite 使用 `ark-data` 卷中的 `/app/data/ark.db`。MySQL 请指定独立空库和带 `parseTime=true` 的 DSN，使用 UTF-8，允许 Ark 创建表和索引。首次启动将自动迁移并注册四种模型。升级前备份数据库。
+镜像默认使用本机 CPU 架构，可用 `make image ARCH=amd64` 交叉构建 Linux amd64 镜像，或在目标架构机器上 `docker build -t ark:0.3.0 .`。若本机仍在运行演示，先停止演示释放端口。默认 SQLite 使用 `ark-data` 卷中的 `/app/data/ark.db`。MySQL 请指定独立空库和带 `parseTime=true` 的 DSN，使用 UTF-8，允许 Ark 创建表和索引。首次启动将自动迁移并注册四种模型。升级前备份数据库。
 
 ## 数据口径
 
