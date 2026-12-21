@@ -52,6 +52,8 @@ func TestAPI(t *testing.T) {
 	check("GET", "changes", "", 200, "attributes.description")
 	check("DELETE", "cis/2/relations/1", "", 200, `"code":0`)
 	check("POST", "sync", "", 409, "sync_disabled")
+	check("GET", "sync/batches", "", 200, `"total":0`)
+	check("POST", "sync/batches/1/revert", "", 409, "batch_none")
 }
 
 func TestContextServiceBoundary(t *testing.T) {

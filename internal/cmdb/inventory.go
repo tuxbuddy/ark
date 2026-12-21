@@ -150,7 +150,7 @@ func (s *Store) prepare(tx *gorm.DB, inv *Inventory, hosts []Host, actor string,
 	return nil
 }
 
-func (s *Store) bindHost(tx *gorm.DB, inv *Inventory, h Host, actor string, now time.Time) error {
+func (s *Store) bindHost(tx *gorm.DB, inv *Inventory, h Host, actor string, now time.Time, batch uint) error {
 	var c CI
 	if err := tx.Where("external_key = ?", h.key()).First(&c).Error; err != nil {
 		return err
@@ -186,6 +186,9 @@ func (s *Store) bindHost(tx *gorm.DB, inv *Inventory, h Host, actor string, now 
 			return err
 		}
 		r.Src, r.Dst = s.ref(c), s.ref(dst)
+		if err = tx.Create(&BatchRelation{BatchID: batch, SrcID: r.SrcID, DstID: r.DstID, Kind: r.Kind, Scope: r.Scope, PrevBatch: r.BatchID}).Error; err != nil {
+			return err
+		}
 		if err = tx.Delete(&r).Error; err != nil {
 			return err
 		}
@@ -199,8 +202,11 @@ func (s *Store) bindHost(tx *gorm.DB, inv *Inventory, h Host, actor string, now 
 	if err := checkCycle(tx, c.ID, target.ID); err != nil {
 		return err
 	}
-	edge := Relation{SrcID: c.ID, DstID: target.ID, Src: s.ref(c), Dst: s.ref(target), Kind: "belongs_to", Managed: true, Scope: fmt.Sprint(h.ProjectID)}
+	edge := Relation{SrcID: c.ID, DstID: target.ID, Src: s.ref(c), Dst: s.ref(target), Kind: "belongs_to", Managed: true, Scope: fmt.Sprint(h.ProjectID), BatchID: batch}
 	if err := tx.Create(&edge).Error; err != nil {
+		return err
+	}
+	if err := tx.Create(&BatchRelation{BatchID: batch, SrcID: edge.SrcID, DstID: edge.DstID, Kind: edge.Kind, Scope: edge.Scope, Added: true}).Error; err != nil {
 		return err
 	}
 	return auditRelation(tx, actor, edge, true)

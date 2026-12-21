@@ -82,6 +82,13 @@ func (s *Store) ImportInventory(ctx context.Context, hosts []Host, actor string,
 				return err
 			}
 		}
+		var batch SyncBatch
+		if inv != nil {
+			batch = SyncBatch{Source: inv.Source, Actor: actor}
+			if err := tx.Create(&batch).Error; err != nil {
+				return err
+			}
+		}
 		seen := map[string]bool{}
 		for _, h := range hosts {
 			h.scope = inv
@@ -95,12 +102,22 @@ func (s *Store) ImportInventory(ctx context.Context, hosts []Host, actor string,
 				return err
 			}
 			if inv != nil && stats.Skipped == before {
-				if err := s.bindHost(tx, inv, h, actor, now); err != nil {
+				if err := s.bindHost(tx, inv, h, actor, now, batch.ID); err != nil {
 					return err
 				}
 			}
 		}
 		if inv != nil {
+			// A run that changed no managed relation is not a revertible batch.
+			var ops int64
+			if err := tx.Model(&BatchRelation{}).Where("batch_id = ?", batch.ID).Count(&ops).Error; err != nil {
+				return err
+			}
+			if ops == 0 {
+				if err := tx.Delete(&SyncBatch{}, batch.ID).Error; err != nil {
+					return err
+				}
+			}
 			return tx.Save(&Snapshot{ID: 1, Source: inv.Source, At: now}).Error
 		}
 		return nil

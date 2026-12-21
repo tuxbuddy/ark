@@ -65,6 +65,8 @@ docker compose -f deploy/compose.yaml --env-file .env up -d
 | DELETE /api/v1/cis/{id}/relations/{rel_id} | 按源资产和关系 ID 解除归属 |
 | GET /api/v1/changes | 分页查询变更 |
 | GET、POST /api/v1/sync | 最近一次同步摘要或手动触发 |
+| GET /api/v1/sync/batches | 同步批次记录（新增/移除的托管归属关系数，按时间倒序） |
+| POST /api/v1/sync/batches/{id}/revert | 按批撤回最近的未撤回批次：移除该批新增关系并恢复被替换关系，人工记录和历史保留 |
 
 `make test` 运行竞态检查和 Go 静态检查。MySQL 用例默认跳过，设置 `ARK_TEST_MYSQL_DSN` 指向专用空测试库再运行 `go test -count=1 ./internal/cmdb -run TestMySQL`，用例会创建表并保留测试数据。
 

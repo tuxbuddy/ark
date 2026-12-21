@@ -82,6 +82,7 @@ func New(cfg config.Config, store *cmdb.Store, syncer *source.Sync, auth *identi
 	api := api{store, syncer}
 	handlers := map[string]operation{
 		"types": api.types, "list": api.list, "detail": api.detail, "create": api.create, "update": api.update, "link": api.link, "unlink": api.unlink, "changes": api.changes, "syncNow": api.run, "syncStatus": api.status,
+		"batches": api.batches, "revertBatch": api.revertBatch,
 	}
 	for _, r := range routes {
 		fn, ok := handlers[r.OperationID]
@@ -207,4 +208,14 @@ func (a api) run(ctx context.Context, c *app.RequestContext, _ uint) (any, error
 }
 func (a api) status(context.Context, *app.RequestContext, uint) (any, error) {
 	return a.syncer.Status(), nil
+}
+func (a api) batches(ctx context.Context, c *app.RequestContext, _ uint) (any, error) {
+	p, n, e := page(c)
+	if e != nil {
+		return nil, e
+	}
+	return a.store.Batches(ctx, p, n)
+}
+func (a api) revertBatch(ctx context.Context, c *app.RequestContext, id uint) (any, error) {
+	return a.store.RevertBatch(ctx, c.GetString("actor"), id)
 }

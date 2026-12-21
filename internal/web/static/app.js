@@ -546,14 +546,39 @@ function goGraph(id) {
   if (location.hash === "#/graph/" + id) return safe(refresh)();
   location.hash = "/graph/" + id;
 }
-function showSync() {
+async function showSync() {
+  let batches = [],
+    latestId = 0;
+  if (sync.enabled && !me.demo) {
+    try {
+      for (let page = 1, more = true; more && page <= 20; page++) {
+        const r = await api(`sync/batches?page=${page}&page_size=20`);
+        const list = r.list || [];
+        if (page === 1) batches = list.slice(0, 5);
+        const pending = list.find((b) => !b.reverted_at);
+        if (pending) {
+          latestId = pending.id;
+          if (!batches.some((b) => b.id === pending.id)) batches.push(pending);
+        }
+        more = list.length === 20 && page * 20 < (r.total || 0);
+      }
+    } catch {}
+  }
+  const batchList = batches.length
+    ? `<h3>最近同步批次</h3>${batches
+        .map(
+          (b) =>
+            `<div class="related"><span>#${b.id} · ${date(b.created_at)} · 新增 ${b.added} / 移除 ${b.removed}${b.reverted_at ? ` · 已于 ${date(b.reverted_at)} 撤回` : ""}</span>${b.id === latestId ? btn("revertbatch", "撤回本批", b.id, "subtle") : ""}</div>`,
+        )
+        .join("")}<p class="hint">撤回本批会移除该批同步生成的归属关系，并恢复被它替换的关系；人工记录和变更历史保留。</p>`
+    : "";
   const stats = sync.finished_at
     ? `<p>上次同步 · ${date(sync.finished_at)}</p><p>新增 ${sync.created}　更新 ${sync.updated}　无变化 ${sync.unchanged}　跳过 ${sync.skipped}</p>`
     : "";
   modal(
     "同步主机",
     sync.enabled
-      ? `<p>将从 Manage 拉取主机清单，保留手工备注、状态和归属。清单中缺失的主机会保留在台账中。</p>${stats}<p>${esc(sync.error)}</p>`
+      ? `<p>将从 Manage 拉取主机清单，保留手工备注、状态和归属。清单中缺失的主机会保留在台账中。</p>${stats}<p>${esc(sync.error)}</p>${batchList}`
       : me.demo
         ? "<p>当前为本机演示环境，已载入 24 台示例主机。演示模式不会连接真实 Manage 服务。</p>"
         : "<p>请在服务端配置 ARK_MANAGE_URL 和只读服务账号的 ARK_MANAGE_API_KEY，重启后启用同步。</p>",
@@ -634,8 +659,15 @@ document.addEventListener(
         goGraph(id);
         break;
       case "sync":
-        showSync();
+        await showSync();
         break;
+      case "revertbatch": {
+        const r = await api(`sync/batches/${id}/revert`, "POST");
+        editor.close();
+        await refresh();
+        toast(`已撤回同步批次 #${r.id}`);
+        break;
+      }
       case "reload":
         await refresh();
         break;

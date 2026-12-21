@@ -248,6 +248,38 @@
         },
         "type": "object"
       },
+      "SyncBatch": {
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "added": {
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "integer"
+          },
+          "reverted_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "reverted_by": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Type": {
         "enum": [
           "host",
@@ -872,6 +904,130 @@
           }
         },
         "summary": "拉取主机清单"
+      }
+    },
+    "/api/v1/sync/batches": {
+      "get": {
+        "operationId": "batches",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "allOf": [
+                            {
+                              "$ref": "#/components/schemas/Page"
+                            },
+                            {
+                              "properties": {
+                                "list": {
+                                  "items": {
+                                    "$ref": "#/components/schemas/SyncBatch"
+                                  },
+                                  "type": "array"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "同步批次"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "同步批次记录（按时间倒序，含新增/移除的归属关系数）"
+      }
+    },
+    "/api/v1/sync/batches/{id}/revert": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "revertBatch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SyncBatch"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "已撤回的批次"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "撤回一个同步批次（只能按时间倒序撤回最近的未撤回批次）"
       }
     }
   },

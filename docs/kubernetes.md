@@ -21,3 +21,4 @@ Ark 由 [tuxbuddy/ark](https://github.com/tuxbuddy/ark) 独立构建与发布。
 2. 仅在首次接入旧台账时通过 Secret 注入 `ARK_MANAGE_BINDINGS`，内容为经审核的 JSON 对象，如 `{"42":"<agent_uuid>"}`。不要按名字自动认领。检查同步统计、主机主键、变更和环境关系后移除此变量，再次同步核对幂等性。身份冲突先人工排查，保留旧记录。
 3. 通过两端的 Secret 分别注入相同的专用随机 `ARK_CONTEXT_TOKEN`（至少 32 字节），与采集和登录凭据隔离。配置 Ark 的 `ARK_CONTEXT_PROJECTS` 为逗号分隔的允许部门编号。manage-service 设置 `ARK_CONTEXT_SOURCE` 与上面的来源一致，`ARK_CONTEXT_URL` 指向 Ark 服务根地址。使用受保护的内部网络或 HTTPS。轮换时同时更新两个 Secret 并重启两端。
 4. 在 Manage 按部门打开主机列表和详情，抽查归属、其他部门隔离和缺失状态。应用、负责人需在 Ark 标注部门并确认关系。停用展示时清空 manage-service 的 `ARK_CONTEXT_URL`，移除 Ark 的 `ARK_CONTEXT_TOKEN` 并重启对应服务。保留来源与台账，避免退回旧身份匹配模式。
+5. 若环境派生有误，先停止同步（移除 `ARK_MANAGE_URL` 或缩容），在 Ark 控制台「同步主机」按时间倒序撤回最近的未撤回同步批次：移除该批新增的托管关系并恢复被它替换的关系，人工归属和变更历史保留。派生集群和主机绑定不随批次删除，修正配置后重新同步会生成新批次。
