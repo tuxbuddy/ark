@@ -1170,3 +1170,40 @@ aside {
     content: "归属目标";
   }
 }
+
+#scope:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 22px;
+  color: var(--text);
+  font-size: 13px;
+}
+#scope select {
+  min-width: 0;
+  max-width: min(340px, 36vw);
+  padding: 7px 26px 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background-color: white;
+}
+.role {
+  padding: 5px 10px;
+  border-radius: 6px;
+  color: #475870;
+  background: #e9edf4;
+  white-space: nowrap;
+}
+.role.admin { color: #1756b7; background: #e4eeff; }
+.scope-note { color: #60708a; }
+#account .logout { gap: 6px; width: auto; padding: 6px; font-size: 13px; white-space: nowrap; }
+.access-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+@media (max-width: 940px) {
+  .logout span, .scope-note { display: none; }
+}
+@media (max-width: 650px) {
+  #scope:not(:empty) { margin-top: 14px; gap: 7px; font-size: 12px; }
+  #scope label { flex-shrink: 0; }
+  #scope select { flex: 1; max-width: none; padding: 7px; }
+  .role { padding: 5px 7px; }
+}

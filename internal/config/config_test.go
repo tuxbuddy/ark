@@ -73,3 +73,34 @@ func TestLegacyIssuerRequiresExplicitHTTPS(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestManageAuthorizationConfig(t *testing.T) {
+	for k, v := range map[string]string{
+		"ARK_ORIGIN": "https://ark.example.org", "ARK_OIDC_CLIENT_ID": "ark", "ARK_OIDC_CLIENT_SECRET": "example",
+		"ARK_OIDC_ISSUER": "https://id.example.org", "ARK_MANAGE_URL": "https://manage.example.org", "ARK_MANAGE_API_KEY": "sync-key",
+		"ARK_MANAGE_SOURCE": "prod", "ARK_AUTHORIZATION": "manage", "ARK_ACCESS_TOKEN": "", "ARK_LOGOUT_KEY": "",
+		"ARK_MANAGE_CONSOLE_ORIGIN": "https://manage.example.org",
+	} {
+		t.Setenv(k, v)
+	}
+	if _, e := Load(false); e == nil {
+		t.Fatal("missing access key accepted")
+	}
+	const key = "0123456789abcdef0123456789abcdef"
+	t.Setenv("ARK_ACCESS_TOKEN", key)
+	t.Setenv("ARK_LOGOUT_KEY", key)
+	if _, e := Load(false); e == nil {
+		t.Fatal("shared key accepted")
+	}
+	t.Setenv("ARK_LOGOUT_KEY", key+"-distinct")
+	c, e := Load(false)
+	if e != nil || !c.ManageAccess {
+		t.Fatal(e)
+	}
+	for _, mode := range []string{"", "standalone", "manag"} {
+		t.Setenv("ARK_AUTHORIZATION", mode)
+		if _, e = Load(false); e == nil {
+			t.Fatal("downgraded to standalone")
+		}
+	}
+}

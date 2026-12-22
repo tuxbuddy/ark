@@ -28,7 +28,7 @@ func (s *Store) Types(ctx context.Context) ([]CIType, error) {
 		TypeID uint
 		N      int64
 	}
-	err := s.db.WithContext(ctx).Model(&CI{}).Select("type_id, count(*) AS n").Group("type_id").Scan(&rows).Error
+	err := s.visibleCIs(s.db.WithContext(ctx)).Select("type_id, count(*) AS n").Group("type_id").Scan(&rows).Error
 	counts := map[uint]int64{}
 	for _, r := range rows {
 		counts[r.TypeID] = r.N
@@ -42,9 +42,17 @@ func (s *Store) Types(ctx context.Context) ([]CIType, error) {
 	return out, err
 }
 func (s *Store) List(ctx context.Context, f Filter, page, size int) (Page[CI], error) {
+	var p Page[CI]
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		p, err = s.list(tx, f, page, size)
+		return err
+	})
+	return p, err
+}
+func (s *Store) list(db *gorm.DB, f Filter, page, size int) (Page[CI], error) {
 	p := Page[CI]{Page: page, Size: size}
-	db := s.db.WithContext(ctx)
-	q := db.Model(&CI{})
+	q := s.visibleCIs(db)
 	if f.Type != "" {
 		t, ok := s.types[f.Type]
 		if !ok {
@@ -59,7 +67,7 @@ func (s *Store) List(ctx context.Context, f Filter, page, size int) (Page[CI], e
 		q = q.Where("status = ?", f.Status)
 	}
 	if f.Unassigned {
-		q = q.Where("type_id = ? AND status = 'active' AND NOT EXISTS (SELECT 1 FROM ci_relation r WHERE r.src_ci_id = ci.id)", s.types["host"].ID)
+		q = q.Where("type_id = ? AND status = 'active' AND id NOT IN (?)", s.types["host"].ID, s.visibleRelations(db).Select("src_ci_id"))
 	}
 	if str := strings.TrimSpace(f.Q); str != "" {
 		pattern := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(str) + "%"
@@ -81,7 +89,7 @@ func (s *Store) List(ctx context.Context, f Filter, page, size int) (Page[CI], e
 	}
 	if len(ids) > 0 {
 		var edges []Relation
-		if err := db.Where("src_ci_id IN ?", ids).Preload("Target", brief).Order("id").Find(&edges).Error; err != nil {
+		if err := s.visibleRelations(db).Where("src_ci_id IN ?", ids).Preload("Target", brief).Order("id").Find(&edges).Error; err != nil {
 			return p, err
 		}
 		for _, r := range edges {
@@ -100,7 +108,7 @@ func (s *Store) Detail(ctx context.Context, id uint) (d Detail, err error) {
 			return e
 		}
 		d.CI = c
-		if e = tx.Where("src_ci_id = ? OR dst_ci_id = ?", id, id).Preload("Source", brief).Preload("Target", brief).Order("id").Find(&d.Relations).Error; e != nil {
+		if e = s.visibleRelations(tx).Where("(src_ci_id = ? OR dst_ci_id = ?)", id, id).Preload("Source", brief).Preload("Target", brief).Order("id").Find(&d.Relations).Error; e != nil {
 			return e
 		}
 		for i := range d.Relations {
@@ -111,13 +119,13 @@ func (s *Store) Detail(ctx context.Context, id uint) (d Detail, err error) {
 				d.Parents = append(d.Parents, r.Dst)
 			}
 		}
-		return tx.Where("ci_id = ?", id).Order("id DESC").Limit(100).Find(&d.Changes).Error
+		return s.visibleChanges(tx).Where("ci_id = ?", id).Order("id DESC").Limit(100).Find(&d.Changes).Error
 	})
 	return
 }
 func (s *Store) Changes(ctx context.Context, page, size int) (Page[Change], error) {
 	p := Page[Change]{Page: page, Size: size}
-	q := s.db.WithContext(ctx).Model(&Change{})
+	q := s.visibleChanges(s.db.WithContext(ctx))
 	if err := q.Count(&p.Total).Error; err != nil {
 		return p, err
 	}

@@ -17,11 +17,23 @@ Ark 由 [tuxbuddy/ark](https://github.com/tuxbuddy/ark) 独立构建与发布。
 
 ## 准入与控制台入口
 
-Ark 维护端可读写全库。上线前应在 Zeus 为 Ark 客户端限制准入。日常值班用户通过 Manage 的「主机与资产 → 业务归属」查看本部门摘要。
+独立模式下通过准入的用户可读写全库，应在 Zeus 限制客户端。组合部署建议按下列步骤启用 Manage 部门授权。
 
 - 需要在 Ark 进一步限制人员时，设置 `ARK_OIDC_ALLOWED_SUBJECTS`。填写当前 issuer 下经核实的 `sub`，多个值用英文逗号分隔。用户名、邮箱、部门号和 Manage 用户 ID 不能代替 `sub`。修改后重启 Ark，新登录和已有会话都会检查名单。未设置时仅沿用 Zeus 的客户端准入。显式空值、空项或通配符会导致启动失败。
 - 通过 `ARK_MANAGE_CONSOLE_ORIGIN=https://manage.example.org:30743` 配置浏览器可达的 Manage HTTPS 入口。只填协议、域名和可选端口。未设置时不显示链接。不要填用于同步的 `ARK_MANAGE_URL`。Ark 不会把集群地址、API Key、会话或主机编号传给控制台。
-- 两端分别使用各自的客户端、登录与退出回调。已登录 Zeus 时，点击「控制台」进入 Manage 工作台。首次登录仍需由 Manage 管理员分配部门。未配置后端登出时，另一应用已建立的本地会话仍可继续使用。
+- 两端分别使用自己的客户端和登录、退出回调，配置同一个 Zeus issuer。`ARK_OIDC_ALLOWED_SUBJECTS` 在部门授权前校验。通过名单仍需有相应的 Manage 权限。
+
+### 复用 Manage 部门与角色
+
+1. 先更新 manage-service，确认 `ARK_CONTEXT_SOURCE` 与 Ark 的 `ARK_MANAGE_SOURCE` 一致。两侧用 Secret 注入同一个高强度随机 `ARK_ACCESS_TOKEN`（至少 32 字节），与 `ARK_CONTEXT_TOKEN`、采集 API Key、OIDC 密钥及退出密钥分别生成。保持 `ARK_MANAGE_URL` 指向可信的 Manage 服务根地址，通过受保护的集群内网络或 HTTPS 调用。内部授权接口不向浏览器转发。
+2. 备份 Ark 数据库，在 Ark 设置 `ARK_AUTHORIZATION=manage` 和现有采集配置。切换时旧会话需重新登录一次。先用 Zeus 登录 Manage，管理员分配部门后打开 Ark。仅按完整的 `iss + sub` 匹配，未绑定、禁用、无部门都不能读取资产。权限服务断开时隐藏数据，恢复后可刷新。不要通过删除授权变量来处理服务故障，这会恢复独立模式。
+3. 从 Manage 的「Ark CMDB」进入本部门，或在 Ark 顶栏切换。`member` 只读。`admin` 可维护本部门资产和关系，不能转移部门或操作全库同步。超级管理员在全库视图可运行同步与撤回。部门视图不显示未标记范围的旧变更。移除成员后应立即无法再读取原部门。可用[部署样例](https://github.com/tuxbuddy/deploy/tree/main/k8s/examples/zeus-20)核对配置。
+
+### 同浏览器统一退出
+
+两侧另外注入同一个随机 `ARK_LOGOUT_KEY`（至少 32 字节）。Manage 设置 `ARK_CONSOLE_ORIGIN` 为 Ark 的公开 HTTPS 入口，Ark 设置 `ARK_MANAGE_CONSOLE_ORIGIN`。在任一应用点「统一退出」后让浏览器完成 Zeus 和对端的跳转。票据有效期两分钟，回调和对端路径需允许顶层访问。日志中省略查询串。两端旧会话应返回 401，其他设备及本地口令会话保持独立。
+
+未设置退出密钥时只处理发起方和 Zeus。直接从 Zeus 退出或提前关闭跳转页时，对端会话可能保留，仍需依赖可投递的后端通知或在对端退出。
 
 ## 启用 Manage 业务归属
 

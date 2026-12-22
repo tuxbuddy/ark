@@ -371,7 +371,18 @@
           }
         },
         "summary": "全局变更记录"
-      }
+      },
+      "parameters": [
+        {
+          "description": "启用 Manage 授权时可选的部门编号。留空时超级管理员查看全库，其他用户查看首个已授权部门。服务端逐次核对权限。",
+          "in": "header",
+          "name": "X-Ark-Project",
+          "schema": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/v1/ci-types": {
       "get": {
@@ -406,7 +417,18 @@
           }
         },
         "summary": "四种资产类型和数量"
-      }
+      },
+      "parameters": [
+        {
+          "description": "启用 Manage 授权时可选的部门编号。留空时超级管理员查看全库，其他用户查看首个已授权部门。服务端逐次核对权限。",
+          "in": "header",
+          "name": "X-Ark-Project",
+          "schema": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/v1/cis": {
       "get": {
@@ -505,6 +527,17 @@
         },
         "summary": "资产列表"
       },
+      "parameters": [
+        {
+          "description": "启用 Manage 授权时可选的部门编号。留空时超级管理员查看全库，其他用户查看首个已授权部门。服务端逐次核对权限。",
+          "in": "header",
+          "name": "X-Ark-Project",
+          "schema": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "type": "string"
+          }
+        }
+      ],
       "post": {
         "operationId": "create",
         "parameters": [
@@ -632,6 +665,15 @@
       },
       "parameters": [
         {
+          "description": "启用 Manage 授权时可选的部门编号。留空时超级管理员查看全库，其他用户查看首个已授权部门。服务端逐次核对权限。",
+          "in": "header",
+          "name": "X-Ark-Project",
+          "schema": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "type": "string"
+          }
+        },
+        {
           "in": "path",
           "name": "id",
           "required": true,
@@ -697,6 +739,15 @@
     },
     "/api/v1/cis/{id}/relations": {
       "parameters": [
+        {
+          "description": "启用 Manage 授权时可选的部门编号。留空时超级管理员查看全库，其他用户查看首个已授权部门。服务端逐次核对权限。",
+          "in": "header",
+          "name": "X-Ark-Project",
+          "schema": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "type": "string"
+          }
+        },
         {
           "in": "path",
           "name": "id",
@@ -811,6 +862,15 @@
         "summary": "按源资产和关系编号移除归属"
       },
       "parameters": [
+        {
+          "description": "启用 Manage 授权时可选的部门编号。留空时超级管理员查看全库，其他用户查看首个已授权部门。服务端逐次核对权限。",
+          "in": "header",
+          "name": "X-Ark-Project",
+          "schema": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "type": "string"
+          }
+        },
         {
           "in": "path",
           "name": "id",

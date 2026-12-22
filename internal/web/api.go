@@ -72,8 +72,11 @@ func New(cfg config.Config, store *cmdb.Store, syncer *source.Sync, auth *identi
 		})
 	}
 	auth.Routes(h)
-	h.GET("/api/v1/auth/me", auth.Require, func(_ context.Context, c *app.RequestContext) {
+	h.GET("/api/v1/auth/me", auth.Require, auth.Access("me"), func(_ context.Context, c *app.RequestContext) {
 		data := map[string]any{"user": c.GetString("actor"), "demo": cfg.Demo}
+		if directory, ok := c.Get("directory"); ok {
+			data["access"] = directory
+		}
 		if !cfg.Demo && cfg.ManageConsoleOrigin != "" {
 			data["manage_console_origin"] = cfg.ManageConsoleOrigin
 		}
@@ -94,7 +97,7 @@ func New(cfg config.Config, store *cmdb.Store, syncer *source.Sync, auth *identi
 			return nil, fmt.Errorf("unknown operation %s", r.OperationID)
 		}
 		delete(handlers, r.OperationID)
-		h.Handle(r.Method, r.Path, auth.Require, func(ctx context.Context, c *app.RequestContext) {
+		h.Handle(r.Method, r.Path, auth.Require, auth.Access(r.OperationID), func(ctx context.Context, c *app.RequestContext) {
 			var id uint
 			if raw := c.Param("id"); raw != "" {
 				v, e := strconv.ParseUint(raw, 10, 63)

@@ -41,6 +41,9 @@ func (BatchRelation) TableName() string { return "sync_batch_relation" }
 // Batches lists sync batches newest first with added/removed relation counts.
 func (s *Store) Batches(ctx context.Context, page, size int) (Page[SyncBatch], error) {
 	p := Page[SyncBatch]{Page: page, Size: size}
+	if department(ctx) != nil {
+		return p, ErrForbidden
+	}
 	db := s.db.WithContext(ctx)
 	if err := db.Model(&SyncBatch{}).Count(&p.Total).Error; err != nil {
 		return p, err
@@ -81,6 +84,9 @@ func (s *Store) Batches(ctx context.Context, page, size int) (Page[SyncBatch], e
 // Manual relations and the change log are kept intact.
 func (s *Store) RevertBatch(ctx context.Context, actor string, id uint) (SyncBatch, error) {
 	var out SyncBatch
+	if department(ctx) != nil {
+		return out, ErrForbidden
+	}
 	err := s.write(ctx, func(tx *gorm.DB) error {
 		var latest SyncBatch
 		err := tx.Where("reverted_at IS NULL").Order("id DESC").First(&latest).Error

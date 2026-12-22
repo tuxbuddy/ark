@@ -80,6 +80,8 @@ type Relation struct {
 func (Relation) TableName() string { return "ci_relation" }
 
 type Change struct {
+	Scope     string    `gorm:"size:32;index" json:"-"`
+	PeerID    uint      `gorm:"not null;default:0" json:"-"`
 	ID        uint      `json:"id"`
 	CIID      uint      `gorm:"column:ci_id;not null;index:idx_ci_time" json:"ci_id"`
 	CIName    string    `gorm:"size:191" json:"ci_name"`
@@ -136,6 +138,9 @@ func New(db *gorm.DB) (*Store, error) {
 // SQLite uses one connection. Lock the same category row on MySQL before any
 // reads so concurrent check-and-write transactions see a consistent graph.
 func (s *Store) write(ctx context.Context, f func(*gorm.DB) error) error {
+	if d := department(ctx); d != nil && (!d.Write || !validID(d.ID) || d.Source == "") {
+		return ErrForbidden
+	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if tx.Dialector.Name() == "mysql" {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&CIType{}, s.types["host"].ID).Error; err != nil {
@@ -155,7 +160,7 @@ func (s *Store) write(ctx context.Context, f func(*gorm.DB) error) error {
 
 func (s *Store) get(db *gorm.DB, id uint) (CI, error) {
 	var c CI
-	err := db.First(&c, id).Error
+	err := s.visibleCIs(db).First(&c, id).Error
 	c.Type = s.codes[c.TypeID]
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = ErrMissing

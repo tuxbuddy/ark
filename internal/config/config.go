@@ -13,7 +13,8 @@ type Config struct {
 	Addr, Driver, DSN                                     string
 	Issuer, ClientID, Secret, Origin                      string
 	OIDCTransportOrigin                                   string
-	ManageConsoleOrigin                                   string
+	ManageConsoleOrigin, AccessToken, LogoutKey           string
+	ManageAccess                                          bool
 	AllowedSubjects                                       []string
 	Endpoint, APIKey                                      string
 	Interval                                              time.Duration
@@ -104,6 +105,26 @@ func Load(demo bool) (Config, error) {
 		if !validURL(c.Endpoint, false) || c.APIKey == "" {
 			return c, errors.New("set both ARK_MANAGE_URL and ARK_MANAGE_API_KEY")
 		}
+	}
+	c.AccessToken = os.Getenv("ARK_ACCESS_TOKEN")
+	c.LogoutKey = os.Getenv("ARK_LOGOUT_KEY")
+	switch os.Getenv("ARK_AUTHORIZATION") {
+	case "manage":
+		c.ManageAccess = true
+		u, e := url.Parse(c.Endpoint)
+		if e != nil || c.Endpoint == "" || u.Path != "" || c.ManageSource == "" || len(c.AccessToken) < 32 ||
+			c.AccessToken == c.APIKey || c.AccessToken == c.ContextToken || c.AccessToken == c.Secret {
+			return c, errors.New("Manage authorization requires a Manage origin, source and a dedicated ARK_ACCESS_TOKEN (32+ bytes)")
+		}
+	case "", "standalone":
+		if c.AccessToken != "" {
+			return c, errors.New("set ARK_AUTHORIZATION=manage when supplying ARK_ACCESS_TOKEN")
+		}
+	default:
+		return c, errors.New("unknown ARK_AUTHORIZATION")
+	}
+	if c.LogoutKey != "" && (len(c.LogoutKey) < 32 || c.ManageConsoleOrigin == "" || c.LogoutKey == c.AccessToken || c.LogoutKey == c.APIKey || c.LogoutKey == c.ContextToken || c.LogoutKey == c.Secret) {
+		return c, errors.New("unified logout requires ARK_MANAGE_CONSOLE_ORIGIN and a dedicated ARK_LOGOUT_KEY (32+ bytes)")
 	}
 	c.Interval, err = time.ParseDuration(env("ARK_SYNC_INTERVAL", "5m"))
 	if err != nil || c.Interval < time.Second {

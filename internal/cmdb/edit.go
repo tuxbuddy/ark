@@ -66,6 +66,9 @@ func apply(c *CI, in Edit) error {
 }
 
 func (s *Store) Create(ctx context.Context, actor string, in Create) (CI, error) {
+	if err := bindDepartment(ctx, &in.Edit); err != nil {
+		return CI{}, err
+	}
 	t, ok := s.types[in.Type]
 	if !ok {
 		return CI{}, Bad("未知资产类型")
@@ -88,6 +91,11 @@ func (s *Store) Update(ctx context.Context, actor string, id uint, in Edit) (c C
 			return e
 		}
 		c = old
+		if !old.Discovered && in.Attributes != nil {
+			if e = bindDepartment(ctx, &in); e != nil {
+				return e
+			}
+		}
 		if e = apply(&c, in); e != nil {
 			return e
 		}
@@ -107,7 +115,7 @@ func insert(tx *gorm.DB, c *CI, source, actor string) error {
 	if err := tx.Create(c).Error; err != nil {
 		return err
 	}
-	return tx.Create(&Change{CIID: c.ID, CIName: c.Name, Field: "created", New: c.Name, Source: source, Actor: actor}).Error
+	return tx.Create(&Change{Scope: sharedProject(*c, *c), CIID: c.ID, CIName: c.Name, Field: "created", New: c.Name, Source: source, Actor: actor}).Error
 }
 func value(a Attrs, k string) string {
 	v, ok := a[k]
@@ -125,7 +133,7 @@ func save(tx *gorm.DB, old CI, c *CI, source, actor string) (bool, error) {
 		if before == after {
 			return
 		}
-		changes = append(changes, Change{CIID: c.ID, CIName: c.Name, Field: field, Old: before, New: after, Source: source, Actor: actor})
+		changes = append(changes, Change{Scope: sharedProject(old, *c), CIID: c.ID, CIName: c.Name, Field: field, Old: before, New: after, Source: source, Actor: actor})
 	}
 	add("name", old.Name, c.Name)
 	add("status", old.Status, c.Status)

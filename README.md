@@ -20,7 +20,9 @@ Ark 是 TuxBuddy 组织独立维护的轻量 CMDB，正式仓库为 [tuxbuddy/ar
 
 K3s 环境参考 [Kubernetes 部署说明](docs/kubernetes.md)。以下为单机部署流程。
 
-按单实例部署。**获准进入 Ark 的用户均可读写全部资产**。在 Zeus 限制客户端授权范围。还可以通过 `ARK_OIDC_ALLOWED_SUBJECTS` 限定维护人员，详见[准入与控制台入口](docs/kubernetes.md#准入与控制台入口)。Manage 只读服务账号决定主机同步范围。Ark 不自动继承 Manage 用户的部门权限。
+按单实例部署。与 Manage 组合使用时启用 `ARK_AUTHORIZATION=manage`。同一个 Zeus 账号先登录 Manage，由管理员分配部门。部门成员可查阅，部门管理员可维护本部门资产和关系，超级管理员可切换全库执行同步和批次撤回。Ark 每次请求均向 Manage 核对身份、部门和当前资源归属。
+
+独立部署时默认仍允许通过准入的用户读写全库。请限制 Zeus 客户端准入，必要时设置 `ARK_OIDC_ALLOWED_SUBJECTS`。采集账号只决定同步范围。配置与迁移步骤见[准入与控制台入口](docs/kubernetes.md#准入与控制台入口)。
 
 两个应用使用同一个 Zeus issuer 时，访问 `/#/sso/redirect` 可复用已有的 Zeus 会话。设置 `ARK_MANAGE_CONSOLE_ORIGIN` 后，Ark 顶栏提供「控制台」入口。两个应用分别换票和保存会话。
 
@@ -49,17 +51,17 @@ docker compose -f deploy/compose.yaml --env-file .env up -d
 - 仅启用基础同步时，主机用 Manage 的 `id` 识别，缺失时使用主机名和 IP 组合。来源 ID 按字符串保存，内存单位为 KiB，心跳为 Unix 秒。基础同步只保存上游集群 ID，开启部门和环境同步后按来源、部门、环境编号维护归属，业务归属在 Ark 维护。来源清单缺失不会自动删除或退役资产。更换为另一个独立的 Manage 实例前请先隔离数据库，避免 ID 重用。
 - 手工创建集群、应用、负责人。采集主机仅可改状态、备注和关系。资产可以退役。未归属指没有任何出向归属的在用主机。
 - 归属方向为子项 → 父项，允许多个父项，拒绝自环和间接环。关系增删在两端记录。详情展示最近 100 条，全局记录可分页。只更新心跳和最近采集时间不会产生配置变更。
-- 拓扑展示当前节点的直接上下游，可以逐层点选。v1 保留固定模型，没有多租户、RBAC 或审批流程。设计取舍见 [实施记录](docs/design.md)。
+- 拓扑展示当前节点的直接上下游，可以逐层点选。v1 使用固定模型，部门角色由 Manage 提供。设计取舍见 [实施记录](docs/design.md)。
 
 ## API 和检查
 
-[OpenAPI 契约](docs/openapi.json) 与 [路由表](docs/routes.json) 从 [IDL](idl/openapi.yaml) 生成。修改 IDL 后执行 `make gen`。业务接口需要会话 Cookie，写请求同时携带 `X-Ark-Request: 1`。成功返回 `code: 0` 和 `data`，错误使用 HTTP 状态及字符串 `code`、`message`。
+[OpenAPI 契约](docs/openapi.json) 与 [路由表](docs/routes.json) 从 [IDL](idl/openapi.yaml) 生成。修改 IDL 后执行 `make gen`。业务接口需要会话 Cookie。启用 Manage 授权后，`GET /api/v1/auth/me` 的 `data.access` 提供当前范围和允许的部门列表。用 `X-Ark-Project` 指定其中一个部门编号。省略时普通用户选择首个已授权部门，超级管理员进入全库。写请求同时携带 `X-Ark-Request: 1`。成功返回 `code: 0` 和 `data`，错误使用 HTTP 状态及字符串 `code`、`message`。
 
 | 路径 | 用途 |
 | --- | --- |
 | GET /healthz、GET /api/v1/openapi.json | 公开的存活探针和业务契约 |
 | GET /api/v1/auth/me、POST /api/v1/auth/logout | 当前身份、注销会话并返回统一退出地址 |
-| GET /api/v1/ci-types | 类型和全库计数 |
+| GET /api/v1/ci-types | 当前范围的类型和数量 |
 | GET /api/v1/cis?type=host&unassigned=true | 未归属主机，另支持 status、q 前缀、page、page_size |
 | POST /api/v1/cis | 新建，例如 `{"type":"cluster","name":"生产集群"}` |
 | GET、PUT /api/v1/cis/{id} | 查询详情或更新。手工资产传入 attributes 时整体替换，主机只合并 note |
@@ -72,4 +74,4 @@ docker compose -f deploy/compose.yaml --env-file .env up -d
 
 `make test` 运行竞态检查和 Go 静态检查。MySQL 用例默认跳过，设置 `ARK_TEST_MYSQL_DSN` 指向专用空测试库再运行 `go test -count=1 ./internal/cmdb -run TestMySQL`，用例会创建表并保留测试数据。
 
-正式验收时登录后核对主机总数和抽样 IP，连续同步两次确认没有重复建档，验证改备注和归属后再次同步仍保留。创建一条环路应返回 HTTP 409 和 `relation_cycle`。从 Ark 退出后，原会话访问 `/api/v1/auth/me` 应返回 401。若从其他应用或 Zeus 退出，只有 Ark 成功接收后端登出通知时才会同步吊销相应会话。未登记或无法投递时，需单独退出 Ark。
+正式验收时登录后核对主机总数和抽样 IP，连续同步两次确认没有重复建档，验证改备注和归属后再次同步仍保留。创建一条环路应返回 HTTP 409 和 `relation_cycle`。从 Ark 退出后，原会话访问 `/api/v1/auth/me` 应返回 401。两端配置 `ARK_LOGOUT_KEY` 后，从 Manage 或 Ark 发起「统一退出」并完成浏览器跳转，再核对两端旧会话都返回 401。直接在 Zeus 退出、关闭跳转页或其他设备的会话需要单独验证后端登出通知。

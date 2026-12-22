@@ -71,6 +71,9 @@ func (s *Store) Import(ctx context.Context, hosts []Host, actor string) (Stats, 
 }
 func (s *Store) ImportInventory(ctx context.Context, hosts []Host, actor string, inv *Inventory) (Stats, error) {
 	var stats Stats
+	if department(ctx) != nil {
+		return stats, ErrForbidden
+	}
 	t := s.types["host"]
 	if !t.AutoSync {
 		return stats, Conflict("sync_disabled", "主机模型未启用同步")
@@ -216,7 +219,9 @@ func importOne(tx *gorm.DB, t CIType, h Host, now time.Time, actor string, stats
 		stats.Created++
 		return insert(tx, &c, "sync", actor)
 	}
-	if note, ok := old.Attributes["note"]; ok {
+	// Do not copy a former team's free-form notes to a new department.
+	// The transfer remains in the global audit log.
+	if note, ok := old.Attributes["note"]; ok && old.Attributes["manage_project_id"] == c.Attributes["manage_project_id"] {
 		c.Attributes["note"] = note
 	}
 	changed, err := save(tx, old, &c, "sync", actor)

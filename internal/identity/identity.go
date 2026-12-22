@@ -35,12 +35,14 @@ const (
 )
 
 type session struct {
-	Hash    string    `gorm:"primaryKey;size:64"`
-	User    string    `gorm:"size:256"`
-	Realm   string    `gorm:"size:64;index"`
-	Subject string    `gorm:"size:64;index"`
-	SID     string    `gorm:"column:sid;size:64;index"`
-	Expires time.Time `gorm:"index"`
+	Principal string `gorm:"size:512"`
+	CreatedAt time.Time
+	Hash      string    `gorm:"primaryKey;size:64"`
+	User      string    `gorm:"size:256"`
+	Realm     string    `gorm:"size:64;index"`
+	Subject   string    `gorm:"size:64;index"`
+	SID       string    `gorm:"column:sid;size:64;index"`
+	Expires   time.Time `gorm:"index"`
 }
 type logoutEvent struct {
 	Hash    string    `gorm:"primaryKey;size:64"`
@@ -118,6 +120,9 @@ func (a *Auth) Routes(h *server.Hertz) {
 	h.GET(prefix+"/callback", a.callback)
 	h.POST(prefix+"/backchannel-logout", a.backchannel)
 	h.GET(prefix+"/logout/callback", a.logoutCallback)
+	if a.cfg.LogoutKey != "" {
+		h.GET(prefix+"/logout/peer", a.peerLogout)
+	}
 	h.POST("/api/v1/auth/logout", a.Require, a.logout)
 }
 func reject(c *app.RequestContext, status int, code string) {
@@ -157,6 +162,10 @@ func (a *Auth) Require(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 		c.Set("actor", s.User)
+		c.Set("identity_session", s)
+		if a.cfg.ManageAccess {
+			c.Set("manage_subject", a.openSubject(s))
+		}
 	}
 	c.Next(ctx)
 }
@@ -250,6 +259,13 @@ func (a *Auth) callback(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	s := session{Hash: hash(sid), Realm: a.realm, Subject: hash(id.Subject), SID: hash(info.SID), User: info.Username, Expires: time.Now().Add(12 * time.Hour)}
+	if a.cfg.ManageAccess {
+		if len(id.Subject) > 255 {
+			c.Redirect(302, []byte(failed))
+			return
+		}
+		s.Principal = a.sealSubject(s, id.Subject)
+	}
 	if err = a.db.WithContext(ctx).Create(&s).Error; err != nil {
 		c.Redirect(302, []byte(failed))
 		return
@@ -258,35 +274,6 @@ func (a *Auth) callback(ctx context.Context, c *app.RequestContext) {
 	c.Redirect(302, []byte(success))
 }
 
-func (a *Auth) logout(ctx context.Context, c *app.RequestContext) {
-	if err := a.db.WithContext(ctx).Where("hash = ?", hash(string(c.Cookie(sessionCookie)))).Delete(&session{}).Error; err != nil {
-		reject(c, 503, "logout_failed")
-		return
-	}
-	cookie(c, sessionCookie, "", -1)
-	next := "/"
-	u, err := url.Parse(a.endSession)
-	state, e := uidgen.RandomHexE(24)
-	if err == nil && e == nil && a.allowedLogoutURL(u) {
-		q := u.Query()
-		q.Set("client_id", a.cfg.ClientID)
-		q.Set("state", state)
-		q.Set("post_logout_redirect_uri", a.cfg.Origin+prefix+"/logout/callback")
-		u.RawQuery = q.Encode()
-		next = u.String()
-		cookie(c, "ark_logout", state, 600)
-	}
-	c.JSON(200, map[string]any{"code": 0, "data": map[string]string{"next": next}})
-}
-func (a *Auth) logoutCallback(_ context.Context, c *app.RequestContext) {
-	state := string(c.Cookie("ark_logout"))
-	cookie(c, "ark_logout", "", -1)
-	if state == "" || state != c.Query("state") {
-		reject(c, 400, "invalid_state")
-		return
-	}
-	c.Redirect(302, []byte("/"))
-}
 func (a *Auth) backchannel(ctx context.Context, c *app.RequestContext) {
 	raw := c.PostForm("logout_token")
 	hdr, _, _ := strings.Cut(raw, ".")

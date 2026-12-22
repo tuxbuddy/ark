@@ -35,7 +35,7 @@ func (s *Store) Link(ctx context.Context, actor string, src, dst uint) (Relation
 func (s *Store) Unlink(ctx context.Context, actor string, src, id uint) error {
 	return s.write(ctx, func(tx *gorm.DB) error {
 		var r Relation
-		if err := tx.Where("src_ci_id = ?", src).Preload("Source", brief).Preload("Target", brief).First(&r, id).Error; err != nil {
+		if err := s.visibleRelations(tx).Where("src_ci_id = ?", src).Preload("Source", brief).Preload("Target", brief).First(&r, id).Error; err != nil {
 			return err
 		}
 		if r.Managed {
@@ -51,7 +51,7 @@ func (s *Store) Unlink(ctx context.Context, actor string, src, id uint) error {
 }
 func auditRelation(tx *gorm.DB, actor string, r Relation, added bool) error {
 	entry := func(a, b Ref, field string) Change {
-		c := Change{CIID: a.ID, CIName: a.Name, Source: "manual", Actor: actor, Field: field}
+		c := Change{Scope: r.Scope, PeerID: b.ID, CIID: a.ID, CIName: a.Name, Source: "manual", Actor: actor, Field: field}
 		if r.Managed {
 			c.Source = "sync"
 		}

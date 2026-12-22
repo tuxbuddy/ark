@@ -159,7 +159,7 @@ func (s *Store) bindHost(tx *gorm.DB, inv *Inventory, h Host, actor string, now 
 	if b.Agent == 0 || b.Project != h.ProjectID {
 		b.Since = now
 		// A previous manual link must be re-confirmed, even after moving back.
-		if err := tx.Model(&Relation{}).Where("src_ci_id=? AND managed=?", c.ID, false).Update("scope", "").Error; err != nil {
+		if err := tx.Model(&Relation{}).Where("(src_ci_id=? OR dst_ci_id=?) AND managed=?", c.ID, c.ID, false).Update("scope", "").Error; err != nil {
 			return err
 		}
 	}

@@ -73,7 +73,8 @@ const status = (v) => (v === "active" ? "在用" : "已退役");
 const badge = (t) => `<span class="badge ${t}">${icon(t, 17)}</span>`;
 const pill = (v) => `<span class="pill ${v}">${status(v)}</span>`;
 const btn = (action, content, id = "", cls = "") =>
-  `<button type="button" class="${cls}" data-do="${action}" data-id="${id}">${content}</button>`;
+  (["edit", "create", "unlink", "addlink"].includes(action) && !canWrite()) ||
+  (["sync", "revertbatch"].includes(action) && !globalView()) ? "" : `<button type="button" class="${cls}" data-do="${action}" data-id="${id}">${content}</button>`;
 const closeBtn = `<button class="icon" type="button" data-do="close" aria-label="关闭">${icon("close")}</button>`;
 const select = (opts, selected) =>
   Object.entries(opts)
@@ -118,21 +119,120 @@ function safe(fn) {
     }
   };
 }
+let project = "", accessEpoch = 0, checking = false, leaving = false;
+const roles = { member: "部门成员 · 只读", admin: "部门管理员", global: "超级管理员" };
+const activeProject = () => me?.access?.projects.find((p) => p.id === project);
+const globalView = () => !me?.access || (me.access.global && !project);
+const canWrite = () => globalView() || ["admin", "global"].includes(activeProject()?.role);
+
+function resetView() {
+  ++accessEpoch;
+  ++viewSeq;
+  ++detailSeq;
+  clearTimeout(searchTimer);
+  clearTimeout(targetTimer);
+  drawer.close();
+  editor.close();
+  drawer.replaceChildren();
+  editor.replaceChildren();
+  main.replaceChildren();
+  $("#scope").replaceChildren();
+  $("nav").replaceChildren();
+  $("#account").replaceChildren();
+  $("#toast").textContent = "";
+  types = [];
+  selected = null;
+  graphID = 0;
+  page = 1;
+  filter = { type: "", status: "", q: "", pool: false };
+}
+
+function chooseProject(id) {
+  project = id || "";
+  if (project) sessionStorage.setItem("ark.project", project);
+  else sessionStorage.removeItem("ark.project");
+}
+
+function showAccessProblem(offline = false) {
+  resetView();
+  const state = me?.access?.state;
+  const [title, message] = offline
+    ? ["暂时无法核对部门权限", "请稍后重试。恢复连接前，资产和变更记录已隐藏。"]
+    : state === "disabled"
+      ? ["Manage 账号已停用", "请联系 Manage 管理员核对账号状态。"]
+      : state === "unlinked"
+        ? ["先登录 Manage 控制台", "用同一个 Zeus 账号登录 Manage，再由管理员将你加入部门。完成后回到这里刷新权限。"]
+        : ["尚未加入可访问的部门", "请联系 Manage 管理员分配部门和角色。加入后即可查看该部门的资产。"];
+  $("#account").innerHTML = logoutButton();
+  main.innerHTML = `<section class="login panel"><img width="55" src="/mark.svg" alt=""><h1>${title}</h1><p>${message}</p><div class="access-actions">${manageLink(me?.manage_console_origin)}${btn("reauthorize", icon("sync", 16) + "刷新权限", "", "primary")}</div></section>`;
+}
+
+function logoutButton() {
+  return `<button class="icon logout" data-do="logout" aria-label="统一退出" title="退出 Manage、Ark 和 Zeus">${icon("logout")}<span>统一退出</span></button>`;
+}
+function renderScope() {
+  const directory = me?.access;
+  if (!directory) return;
+  if (project && !activeProject()) chooseProject("");
+  if (!directory.global && !project) chooseProject(directory.selected || directory.projects[0]?.id);
+  const current = activeProject();
+  const options = directory.projects.map((p) =>
+    `<option value="${esc(p.id)}" ${p.id === project ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+  $("#scope").innerHTML = `<label for="project">Manage 部门</label>
+    <select id="project" aria-label="切换部门">${directory.global ? '<option value="">全部部门</option>' : ""}${options}</select>
+    <span class="role ${canWrite() ? "admin" : ""}">${roles[current?.role || "global"]}</span>
+    <span class="scope-note">${globalView() ? "含未分配资产，可管理全库同步" : canWrite() ? "可维护本部门的资产与关系" : "可查看本部门的资产、拓扑和变更"}</span>`;
+}
+
+// Re-read grants on focus and while the tab is visible. A server decision is
+// still required on every business request, independently of this UI check.
+async function checkAccess(force = false) {
+  if (checking || leaving || me?.demo || (!force && (!me || document.hidden))) return;
+  checking = true;
+  try {
+    const current = await api("auth/me");
+    if (force || JSON.stringify(current) !== JSON.stringify(me)) {
+      resetView();
+      me = current;
+      await navigate();
+    }
+  } finally {
+    checking = false;
+  }
+}
+
 async function api(path, method = "GET", data) {
+  const epoch = accessEpoch;
+  const headers = { "Content-Type": "application/json", "X-Ark-Request": "1" };
+  if (project && !path.startsWith("auth/")) headers["X-Ark-Project"] = project;
   const res = await fetch("/api/v1/" + path, {
-    method,
-    headers: { "Content-Type": "application/json", "X-Ark-Request": "1" },
+    method, headers,
     body: data === undefined ? undefined : JSON.stringify(data),
   });
-  const json = res.status === 401 ? null : await res.json();
+  const json = res.status === 401 ? null : await res.json().catch(() => ({}));
+  if (epoch !== accessEpoch && path !== "auth/logout") throw Error("");
   if (res.status === 401 || (res.status === 403 && json.code === "access_denied")) {
-    editor.close();
-    drawer.close();
+    resetView();
+    chooseProject("");
     me = null;
-    ++viewSeq;
-    ++detailSeq;
     loginPage(res.status === 403);
     throw Error("");
+  }
+  if (res.status === 503 && json.code === "access_unavailable") {
+    showAccessProblem(true);
+    me = null;
+    throw Error("");
+  }
+  if (res.status === 403) {
+    showAccessProblem();
+    me = null;
+    throw Error("部门权限已改变或操作超出范围，请刷新权限");
+  }
+  if (json.code === "logout_incomplete") {
+    resetView();
+    me = null;
+    loginPage();
+    throw Error("已退出 Ark，未能确认统一退出");
   }
   if (!res.ok) throw Error(json.message || "请求失败");
   return json.data;
@@ -164,16 +264,27 @@ async function navigate() {
   editor.close();
   clearTimeout(searchTimer);
   const hash = location.hash.slice(2);
-  if (hash === "sso/redirect") {
+  if (hash.split("?")[0] === "sso/redirect") {
+    const hint = new URLSearchParams(hash.split("?")[1]).get("project_id");
+    chooseProject(/^[1-9][0-9]{0,19}$/.test(hint || "") ? hint : "");
     main.innerHTML = empty("正在前往统一身份登录…");
     location.replace("/api/v1/auth/oidc/login");
     return;
   }
-  if (!me) me = await api("auth/me");
+  if (!me) {
+    me = await api("auth/me");
+    if (me.access) project = sessionStorage.getItem("ark.project") || "";
+    else chooseProject("");
+  }
   if (hash.startsWith("sso/callback")) {
     location.replace("#/assets");
     return;
   }
+  if (me.access && (me.access.state !== "active" || (!me.access.global && !me.access.projects.length))) {
+    showAccessProblem();
+    return;
+  }
+  renderScope();
   const [route, id] = hash.split("/");
   section = Object.hasOwn(titles, route) ? route : "assets";
   if (section === "graph") graphID = Number(id) || 0;
@@ -186,14 +297,14 @@ async function navigate() {
     )
     .join("");
   $("#account").innerHTML =
-    `${me.demo ? '<span class="demo">演示环境</span>' : manageLink(me.manage_console_origin)}<button data-do="help" class="icon" aria-label="使用帮助">${icon("help", 20)}</button><span class="avatar">${esc(me.user.slice(0, 1))}</span><span class="username">${esc(me.user)}</span>${me.demo ? "" : `<button class="icon" data-do="logout" aria-label="退出登录">${icon("logout")}</button>`}`;
+    `${me.demo ? '<span class="demo">演示环境</span>' : manageLink(me.manage_console_origin)}<button data-do="help" class="icon" aria-label="使用帮助">${icon("help", 20)}</button><span class="avatar">${esc(me.user.slice(0, 1))}</span><span class="username">${esc(me.user)}</span>${me.demo ? "" : logoutButton()}`;
   await refresh();
 }
 async function refresh() {
   const seq = ++viewSeq;
   const [models, state, pool] = await Promise.all([
     api("ci-types"),
-    api("sync"),
+    globalView() ? api("sync") : Promise.resolve({ scoped: true }),
     api("cis?unassigned=true&page_size=1"),
   ]);
   if (seq !== viewSeq) return;
@@ -214,7 +325,7 @@ async function refresh() {
  <div class="tools"><label class="search">${icon("search", 17)}<input id="search" type="search" aria-label="搜索资产" placeholder="搜索资产名称或 IP" value="${esc(filter.q)}"></label>
  <label class="select">${icon("filter", 17)}<select id="status" aria-label="筛选状态" ${filter.pool ? "disabled" : ""}>${select({ "": "全部状态", active: "在用", retired: "已退役" }, filter.status)}</select>${icon("down", 14)}</label></div></div>
  <div id="results"></div></section>
- <div class="source-info">${icon("sync", 14)}${!sync.enabled ? (me.demo ? "演示数据仅保存在内存中" : "尚未配置 Manage 数据源") : sync.error || (sync.finished_at ? "最近同步于 " + date(sync.finished_at) : "正在等待首次同步")}</div>`;
+ <div class="source-info">${icon("sync", 14)}${sync.scoped ? "主机与环境来自 Manage，部门权限实时核对" : !sync.enabled ? (me.demo ? "演示数据仅保存在内存中" : "尚未配置 Manage 数据源") : esc(sync.error) || (sync.finished_at ? "最近同步于 " + date(sync.finished_at) : "正在等待首次同步")}</div>`;
   await list();
 }
 function pager(p) {
@@ -380,11 +491,17 @@ function customFields(type, attrs, discovered = false) {
       : type === "host"
         ? ["note"]
         : type === "app" ? ["description", "manage_project_id"] : ["description"];
+  if (me?.access && !discovered && !keys.includes("manage_project_id")) keys.push("manage_project_id");
   return keys
-    .map(
-      (k) =>
-        `<label>${k === "manage_project_id" ? "共享到 Manage 部门 ID（留空仅 Ark 可见）" : fields[k]}${k === "note" || k === "description" ? `<textarea name="${k}" rows="4" maxlength="2000">${esc(attrs[k])}</textarea>` : `<input name="${k}" maxlength="200" value="${esc(attrs[k])}">`}</label>`,
-    )
+    .map((k) => {
+      if (k === "manage_project_id" && me?.access) {
+        if (project) return `<label>所属部门<input disabled value="${esc(activeProject()?.name)}"></label>`;
+        const options = me.access.projects.map((p) =>
+          `<option value="${esc(p.id)}" ${attrs[k] === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+        return `<label>所属部门<select name="manage_project_id"><option value="">未分配（仅超级管理员可见）</option>${options}</select></label>`;
+      }
+      return `<label>${k === "manage_project_id" ? "共享到 Manage 部门 ID（留空仅 Ark 可见）" : fields[k]}${k === "note" || k === "description" ? `<textarea name="${k}" rows="4" maxlength="2000">${esc(attrs[k])}</textarea>` : `<input name="${k}" maxlength="200" value="${esc(attrs[k])}">`}</label>`;
+    })
     .join("");
 }
 async function edit(id) {
@@ -550,7 +667,7 @@ async function graph(seq) {
  ${
    !c
      ? empty("暂无资产，请先前往资产台账建档")
-     : `<div class="graphbar"><strong>${esc(c.name)}</strong> ${btn("detail", icon("edit", 15) + "管理关系", c.id, "link manage")}</div>
+     : `<div class="graphbar"><strong>${esc(c.name)}</strong> ${btn("detail", icon("graph", 15) + (canWrite() ? "管理关系" : "查看关系"), c.id, "link manage")}</div>
  <div class="scroll"><div class="graphlabels"><span>下属资产 · ${left.length}</span><span>当前资产</span><span>归属目标 · ${right.length}</span></div>
  <div class="tree"><div class="children">${column(left)}</div><div class="center ${left.length ? "hasleft" : ""} ${right.length ? "hasright" : ""}">${node(c, true)}</div><div class="parents">${column(right)}</div></div></div>`
  }
@@ -690,9 +807,22 @@ document.addEventListener(
       case "help":
         help();
         break;
+      case "reauthorize":
+        await checkAccess(true);
+        break;
       case "logout": {
-        const r = await api("auth/logout", "POST");
-        location.assign(r.next);
+        if (leaving) return;
+        leaving = true;
+        try {
+          const r = await api("auth/logout", "POST");
+          chooseProject("");
+          resetView();
+          me = null;
+          location.replace(r.next);
+        } catch (err) {
+          leaving = false;
+          throw err;
+        }
         break;
       }
     }
@@ -709,6 +839,13 @@ document.addEventListener("input", (e) => {
 document.addEventListener(
   "change",
   safe(async (e) => {
+    if (e.target.id === "project") {
+      chooseProject(e.target.value);
+      resetView();
+      if (location.hash !== "#/assets") location.hash = "#/assets";
+      else await navigate();
+      return;
+    }
     if (e.target.id === "status") {
       filter.status = e.target.value;
       page = 1;
@@ -734,4 +871,9 @@ for (const d of [drawer, editor])
       d.close();
   });
 window.addEventListener("hashchange", safe(navigate));
+const recheck = safe(() => checkAccess());
+window.addEventListener("focus", recheck);
+window.addEventListener("pageshow", (e) => { if (e.persisted) recheck(); });
+document.addEventListener("visibilitychange", recheck);
+setInterval(recheck, 30000);
 safe(navigate)();
