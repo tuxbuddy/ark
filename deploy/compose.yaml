@@ -21,6 +21,9 @@ services:
       ARK_MANAGE_BINDINGS: ${ARK_MANAGE_BINDINGS:-}
       ARK_CONTEXT_PROJECTS: ${ARK_CONTEXT_PROJECTS:-}
       ARK_CONTEXT_TOKEN: ${ARK_CONTEXT_TOKEN:-}
+      ARK_AUTHORIZATION: ${ARK_AUTHORIZATION:-standalone}
+      ARK_ACCESS_TOKEN: ${ARK_ACCESS_TOKEN:-}
+      ARK_LOGOUT_KEY: ${ARK_LOGOUT_KEY:-}
     volumes:
       - ark-data:/app/data
     healthcheck:
