@@ -20,7 +20,9 @@ Ark 是 TuxBuddy 组织独立维护的轻量 CMDB，正式仓库为 [tuxbuddy/ar
 
 K3s 环境参考 [Kubernetes 部署说明](docs/kubernetes.md)。以下为单机部署流程。
 
-按单实例部署。Zeus 负责登录，成功登录的用户均可读写全部资产。请在 Zeus 限制客户端授权范围。单一 Manage 数据源的只读服务账号能读到的主机清单，就是 Ark 的同步范围。Ark 不自动继承 Manage 用户的项目权限。
+按单实例部署。**获准进入 Ark 的用户均可读写全部资产**。在 Zeus 限制客户端授权范围。还可以通过 `ARK_OIDC_ALLOWED_SUBJECTS` 限定维护人员，详见[准入与控制台入口](docs/kubernetes.md#准入与控制台入口)。Manage 只读服务账号决定主机同步范围。Ark 不自动继承 Manage 用户的部门权限。
+
+两个应用使用同一个 Zeus issuer 时，访问 `/#/sso/redirect` 可复用已有的 Zeus 会话。设置 `ARK_MANAGE_CONSOLE_ORIGIN` 后，Ark 顶栏提供「控制台」入口。两个应用分别换票和保存会话。
 
 1. 为 Ark 设置固定 HTTPS 入口，由同机反向代理转发到 `127.0.0.1:18086`。勿暴露演示进程或为写接口开启跨域访问。
 2. 在 Zeus 新建机密客户端，授权码模式、PKCE S256、RS256，范围为 `openid profile email`。若入口是 `https://ark.example.org`，按下表登记地址。确保 Ark 可访问 issuer、discovery、JWKS 和 token 端点，Zeus 可访问后端登出地址。

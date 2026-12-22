@@ -124,24 +124,40 @@ async function api(path, method = "GET", data) {
     headers: { "Content-Type": "application/json", "X-Ark-Request": "1" },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
-  if (res.status === 401) {
+  const json = res.status === 401 ? null : await res.json();
+  if (res.status === 401 || (res.status === 403 && json.code === "access_denied")) {
     editor.close();
     drawer.close();
     me = null;
-    loginPage();
+    ++viewSeq;
+    ++detailSeq;
+    loginPage(res.status === 403);
     throw Error("");
   }
-  const json = await res.json();
   if (!res.ok) throw Error(json.message || "请求失败");
   return json.data;
 }
-function loginPage() {
+function loginPage(denied = false) {
   $("nav").innerHTML = "";
   $("#account").innerHTML = "";
+  if (denied || location.hash === "#/sso/callback?error=access_denied") {
+    main.innerHTML = `<section class="login panel"><img width="55" src="/mark.svg" alt=""><h1>暂无 Ark 维护权限</h1><p>请联系管理员开通访问权限。部门内的业务归属可在 TuxBuddy 控制台查看。</p><a class="primary button" href="#/sso/redirect">重新验证权限 ${icon("arrow")}</a></section>`;
+    return;
+  }
   const failed =
     location.hash.includes("error=") ||
     location.hash.startsWith("#/sso/callback");
   main.innerHTML = `<section class="login panel"><img width="55" src="/mark.svg" alt=""><h1>${failed ? "登录未完成" : "登录 Ark CMDB"}</h1><p>${failed ? "授权已过期或被取消，请重新登录。" : "使用企业账号访问资产台账和关系拓扑。"}</p><a class="primary button" href="#/sso/redirect">统一身份登录 ${icon("arrow")}</a></section>`;
+}
+function manageLink(origin) {
+  if (!origin || !/^https:\/\/[^\s/@?#\\]+$/i.test(origin)) return "";
+  try {
+    const url = new URL(origin);
+    if (url.origin === location.origin || url.port === "0") return "";
+    return `<a class="manage-link" href="${esc(url.origin)}/#/manage/sso/redirect" target="_blank" rel="noopener noreferrer" aria-label="打开 TuxBuddy 控制台（新窗口）">${icon("app", 16)}<span>控制台</span></a>`;
+  } catch {
+    return "";
+  }
 }
 async function navigate() {
   drawer.close();
@@ -170,7 +186,7 @@ async function navigate() {
     )
     .join("");
   $("#account").innerHTML =
-    `${me.demo ? '<span class="demo">演示环境</span>' : ""}<button data-do="help" class="icon" aria-label="使用帮助">${icon("help", 20)}</button><span class="avatar">${esc(me.user.slice(0, 1))}</span><span class="username">${esc(me.user)}</span>${me.demo ? "" : `<button class="icon" data-do="logout" aria-label="退出登录">${icon("logout")}</button>`}`;
+    `${me.demo ? '<span class="demo">演示环境</span>' : manageLink(me.manage_console_origin)}<button data-do="help" class="icon" aria-label="使用帮助">${icon("help", 20)}</button><span class="avatar">${esc(me.user.slice(0, 1))}</span><span class="username">${esc(me.user)}</span>${me.demo ? "" : `<button class="icon" data-do="logout" aria-label="退出登录">${icon("logout")}</button>`}`;
   await refresh();
 }
 async function refresh() {

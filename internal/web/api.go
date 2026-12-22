@@ -73,7 +73,11 @@ func New(cfg config.Config, store *cmdb.Store, syncer *source.Sync, auth *identi
 	}
 	auth.Routes(h)
 	h.GET("/api/v1/auth/me", auth.Require, func(_ context.Context, c *app.RequestContext) {
-		result(c, map[string]any{"user": c.GetString("actor"), "demo": cfg.Demo}, nil)
+		data := map[string]any{"user": c.GetString("actor"), "demo": cfg.Demo}
+		if !cfg.Demo && cfg.ManageConsoleOrigin != "" {
+			data["manage_console_origin"] = cfg.ManageConsoleOrigin
+		}
+		result(c, data, nil)
 	})
 	var routes []struct{ Method, Path, OperationID string }
 	if e := json.Unmarshal(docs.Routes, &routes); e != nil {

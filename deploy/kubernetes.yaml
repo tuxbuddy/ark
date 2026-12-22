@@ -47,6 +47,9 @@ spec:
             - {name: ARK_ORIGIN, value: "https://ark.example.org"}
             - {name: ARK_OIDC_ISSUER, value: "https://zeus.example.org"}
             - {name: ARK_OIDC_CLIENT_ID, value: "tuxbuddy-ark"}
+            # Optional operator settings. Replace sample subjects with verified Zeus sub values.
+            # - {name: ARK_OIDC_ALLOWED_SUBJECTS, value: "123,456"}
+            # - {name: ARK_MANAGE_CONSOLE_ORIGIN, value: "https://manage.example.org"}
             - {name: ARK_MANAGE_URL, value: "http://manage-service.manage.svc.cluster.local:18080"}
             - {name: ARK_SYNC_INTERVAL, value: "5m"}
             - {name: ARK_DB_DSN, value: "/app/data/ark.db"}

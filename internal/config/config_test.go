@@ -11,13 +11,46 @@ func TestDemoIsolation(t *testing.T) {
 	t.Setenv("ARK_DB_DSN", "production")
 	t.Setenv("ARK_MANAGE_URL", "https://example.org")
 	t.Setenv("ARK_MANAGE_API_KEY", "example")
+	t.Setenv("ARK_MANAGE_CONSOLE_ORIGIN", "https://console.example.org")
+	t.Setenv("ARK_OIDC_ALLOWED_SUBJECTS", "123")
 	c, err := Load(true)
-	if err != nil || c.DSN != ":memory:" || c.Endpoint != "" || c.APIKey != "" {
+	if err != nil || c.DSN != ":memory:" || c.Endpoint != "" || c.APIKey != "" || c.ManageConsoleOrigin != "" || c.AllowedSubjects != nil {
 		t.Fatal("demo did not isolate data")
 	}
 	t.Setenv("ARK_OIDC_CLIENT_SECRET", "")
 	if _, err = Load(false); err == nil {
 		t.Fatal("production must require SSO")
+	}
+}
+
+func TestConsoleOriginAndMaintenanceSubjects(t *testing.T) {
+	for k, v := range map[string]string{
+		"ARK_DB_DRIVER": "sqlite", "ARK_MANAGE_URL": "", "ARK_MANAGE_API_KEY": "",
+		"ARK_ORIGIN": "https://ark.example.org", "ARK_OIDC_ISSUER": "https://id.example.org",
+		"ARK_OIDC_CLIENT_ID": "ark", "ARK_OIDC_CLIENT_SECRET": "stub", "ARK_OIDC_ALLOWED_SUBJECTS": "7, 42",
+	} {
+		t.Setenv(k, v)
+	}
+	for _, invalid := range []string{
+		"/", "https://ark.example.org/", "http://console.example.org", "//bad", "javascript:alert(1)",
+		"https://u@console.example.org", "https://console.example.org/a", "https://console.example.org?next=x",
+		"https://console.example.org/#", "https://console.example.org:65536", "https://console.example.org:0",
+	} {
+		t.Setenv("ARK_MANAGE_CONSOLE_ORIGIN", invalid)
+		if _, err := Load(false); err == nil {
+			t.Errorf("accepted origin %q", invalid)
+		}
+	}
+	t.Setenv("ARK_MANAGE_CONSOLE_ORIGIN", "https://console.example.org:30743/")
+	c, err := Load(false)
+	if err != nil || c.ManageConsoleOrigin != "https://console.example.org:30743" || len(c.AllowedSubjects) != 2 || c.AllowedSubjects[1] != "42" {
+		t.Fatal("invalid console destination or subject list", err)
+	}
+	for _, invalid := range []string{"", " ", "7,,11", "7,", "*", "x y", "7\n11"} {
+		t.Setenv("ARK_OIDC_ALLOWED_SUBJECTS", invalid)
+		if _, err := Load(false); err == nil {
+			t.Errorf("accepted subject list %q", invalid)
+		}
 	}
 }
 

@@ -55,7 +55,7 @@ func TestZeusSession(t *testing.T) {
 	}
 	pool, _ := db.DB()
 	defer pool.Close()
-	a, e := New(t.Context(), db, config.Config{Issuer: issuer, ClientID: "ark", Secret: "sample", Origin: "https://ark.example.org"})
+	a, e := New(t.Context(), db, config.Config{Issuer: issuer, ClientID: "ark", Secret: "sample", Origin: "https://ark.example.org", AllowedSubjects: []string{"7"}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -82,6 +82,12 @@ func TestZeusSession(t *testing.T) {
 			t.Fatal("missing state cookie accepted")
 		}
 		callback := get(target, cookie)
+		if sid == "not-allowed" {
+			if string(callback.Header().Peek("Location")) != denied {
+				t.Fatal("unlisted subject accepted")
+			}
+			return ""
+		}
 		if string(callback.Header().Peek("Location")) != success {
 			t.Fatal(callback.Code, string(callback.Header().Peek("Location")))
 		}
@@ -96,6 +102,21 @@ func TestZeusSession(t *testing.T) {
 	s1, s2 := login("one"), login("two")
 	if r := get("/me", s1); r.Body.String() != "Lin" {
 		t.Fatal(r.Code, r.Body)
+	}
+	// A display name cannot substitute for the issuer's stable sub. Previously
+	// issued sessions must stop granting access when the allowlist changes.
+	a.allowedSubjects = map[string]bool{hash("Lin"): true}
+	if r := get("/me", s1); r.Code != 403 || !strings.Contains(r.Body.String(), "access_denied") {
+		t.Fatal("session for removed subject accepted")
+	}
+	login("not-allowed")
+	var count int64
+	if err := db.Model(&session{}).Count(&count).Error; err != nil || count != 2 {
+		t.Fatal("unexpected session created", count, err)
+	}
+	a.allowedSubjects = nil
+	if r := get("/me", s2); r.Code != 200 {
+		t.Fatal("unconfigured allowlist changed existing behavior")
 	}
 	logout := func(nonce bool) int {
 		now := time.Now()

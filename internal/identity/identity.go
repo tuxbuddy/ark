@@ -31,6 +31,7 @@ const (
 	sessionCookie = "ark_session"
 	success       = "/#/sso/callback"
 	failed        = success + "?error=login_failed"
+	denied        = success + "?error=access_denied"
 )
 
 type session struct {
@@ -53,6 +54,7 @@ type Auth struct {
 	aead              cipher.AEAD
 	endSession, realm string
 	client            *http.Client
+	allowedSubjects   map[string]bool
 }
 
 func hash(v string) string { h := sha256.Sum256([]byte(v)); return hex.EncodeToString(h[:]) }
@@ -65,6 +67,12 @@ func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Auth, error) {
 		return nil, err
 	}
 	a.realm = hash(cfg.Issuer + "\x00" + cfg.ClientID)
+	if cfg.AllowedSubjects != nil {
+		a.allowedSubjects = make(map[string]bool, len(cfg.AllowedSubjects))
+		for _, subject := range cfg.AllowedSubjects {
+			a.allowedSubjects[hash(subject)] = true
+		}
+	}
 	a.client = &http.Client{Timeout: 10 * time.Second}
 	if cfg.OIDCTransportOrigin != "" {
 		issuer, err := url.Parse(cfg.Issuer)
@@ -142,10 +150,21 @@ func (a *Auth) Require(ctx context.Context, c *app.RequestContext) {
 			reject(c, 503, "session_unavailable")
 			return
 		}
+		// Check sessions issued before the operator last changed the allowlist too.
+		if !a.permits(s.Subject) {
+			cookie(c, sessionCookie, "", -1)
+			reject(c, 403, "access_denied")
+			return
+		}
 		c.Set("actor", s.User)
 	}
 	c.Next(ctx)
 }
+
+func (a *Auth) permits(subjectHash string) bool {
+	return a.allowedSubjects == nil || a.allowedSubjects[subjectHash]
+}
+
 func cookie(c *app.RequestContext, name, value string, ttl int) {
 	c.SetCookie(name, value, ttl, "/", "", protocol.CookieSameSiteLaxMode, true, true)
 }
@@ -215,6 +234,11 @@ func (a *Auth) callback(ctx context.Context, c *app.RequestContext) {
 	}
 	if id.Claims(&info) != nil || (info.AZP != "" && info.AZP != a.cfg.ClientID) {
 		c.Redirect(302, []byte(failed))
+		return
+	}
+	if !a.permits(hash(id.Subject)) {
+		cookie(c, sessionCookie, "", -1)
+		c.Redirect(302, []byte(denied))
 		return
 	}
 	if info.Username == "" {

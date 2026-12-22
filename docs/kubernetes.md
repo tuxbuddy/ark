@@ -15,6 +15,14 @@ Ark 由 [tuxbuddy/ark](https://github.com/tuxbuddy/ark) 独立构建与发布。
 
 内部自签环境应在容器中挂载已核验的公开证书并设置 SSL_CERT_FILE，避免关闭 TLS 校验。若信任单张自签证书，需要在证书续期时同步更新信任并重启 Ark。使用稳定的内部 CA 可避免每次更换叶证书时更新信任。
 
+## 准入与控制台入口
+
+Ark 维护端可读写全库。上线前应在 Zeus 为 Ark 客户端限制准入。日常值班用户通过 Manage 的「主机与资产 → 业务归属」查看本部门摘要。
+
+- 需要在 Ark 进一步限制人员时，设置 `ARK_OIDC_ALLOWED_SUBJECTS`。填写当前 issuer 下经核实的 `sub`，多个值用英文逗号分隔。用户名、邮箱、部门号和 Manage 用户 ID 不能代替 `sub`。修改后重启 Ark，新登录和已有会话都会检查名单。未设置时仅沿用 Zeus 的客户端准入。显式空值、空项或通配符会导致启动失败。
+- 通过 `ARK_MANAGE_CONSOLE_ORIGIN=https://manage.example.org:30743` 配置浏览器可达的 Manage HTTPS 入口。只填协议、域名和可选端口。未设置时不显示链接。不要填用于同步的 `ARK_MANAGE_URL`。Ark 不会把集群地址、API Key、会话或主机编号传给控制台。
+- 两端分别使用各自的客户端、登录与退出回调。已登录 Zeus 时，点击「控制台」进入 Manage 工作台。首次登录仍需由 Manage 管理员分配部门。未配置后端登出时，另一应用已建立的本地会话仍可继续使用。
+
 ## 启用 Manage 业务归属
 
 1. 备份 Ark 库并在副本上核对旧主机编号、主机名、IP、部门、环境和唯一的 Agent UUID。设置稳定的 `ARK_MANAGE_SOURCE`（如 `primary`）。保留现有的 Manage 只读账号，要求可读项目、项目下的集群和主机清单。

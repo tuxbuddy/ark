@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -12,6 +13,8 @@ type Config struct {
 	Addr, Driver, DSN                                     string
 	Issuer, ClientID, Secret, Origin                      string
 	OIDCTransportOrigin                                   string
+	ManageConsoleOrigin                                   string
+	AllowedSubjects                                       []string
 	Endpoint, APIKey                                      string
 	Interval                                              time.Duration
 	Demo                                                  bool
@@ -28,6 +31,18 @@ func validURL(raw string, https bool) bool {
 	u, e := url.Parse(raw)
 	return e == nil && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(raw, "?#\\") && (u.Scheme == "https" || (!https && u.Scheme == "http"))
 }
+func validConsoleOrigin(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || !validURL(raw, true) || u.Path != "" || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		return err == nil && n > 0
+	}
+	return true
+}
+
 func Load(demo bool) (Config, error) {
 	c := Config{Demo: demo, Addr: env("ARK_ADDR", "127.0.0.1:18086"), Driver: "sqlite", DSN: ":memory:"}
 	if demo {
@@ -62,6 +77,21 @@ func Load(demo bool) (Config, error) {
 		return c, errors.New("set ARK_ORIGIN (HTTPS), ARK_OIDC_ISSUER (HTTPS or explicit HTTPS transport), ARK_OIDC_CLIENT_ID and ARK_OIDC_CLIENT_SECRET, or use -demo locally")
 	}
 	c.ManageSource = os.Getenv("ARK_MANAGE_SOURCE")
+	// This is an operator-configured browser destination. Never expose the sync endpoint.
+	console := os.Getenv("ARK_MANAGE_CONSOLE_ORIGIN")
+	c.ManageConsoleOrigin = strings.TrimSuffix(console, "/")
+	if console != "" && (!validConsoleOrigin(c.ManageConsoleOrigin) || strings.EqualFold(c.ManageConsoleOrigin, c.Origin)) {
+		return c, errors.New("ARK_MANAGE_CONSOLE_ORIGIN must be a separate HTTPS origin")
+	}
+	if raw, set := os.LookupEnv("ARK_OIDC_ALLOWED_SUBJECTS"); set {
+		for _, item := range strings.Split(raw, ",") {
+			sub := strings.TrimSpace(item)
+			if sub == "" || sub == "*" || len(sub) > 255 || strings.IndexFunc(sub, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+				return c, errors.New("ARK_OIDC_ALLOWED_SUBJECTS must list non-empty, exact OIDC subject identifiers")
+			}
+			c.AllowedSubjects = append(c.AllowedSubjects, sub)
+		}
+	}
 	c.ContextToken = os.Getenv("ARK_CONTEXT_TOKEN")
 	c.ContextProjects = os.Getenv("ARK_CONTEXT_PROJECTS")
 	c.Bindings = os.Getenv("ARK_MANAGE_BINDINGS")
