@@ -25,7 +25,7 @@ K3s 环境参考 [Kubernetes 部署说明](docs/kubernetes.md)。以下为单机
 两个应用使用同一个 Zeus issuer 时，访问 `/#/sso/redirect` 可复用已有的 Zeus 会话。设置 `ARK_MANAGE_CONSOLE_ORIGIN` 后，Ark 顶栏提供「控制台」入口。两个应用分别换票和保存会话。
 
 1. 为 Ark 设置固定 HTTPS 入口，由同机反向代理转发到 `127.0.0.1:18086`。勿暴露演示进程或为写接口开启跨域访问。
-2. 在 Zeus 新建机密客户端，授权码模式、PKCE S256、RS256，范围为 `openid profile email`。若入口是 `https://ark.example.org`，按下表登记地址。确保 Ark 可访问 issuer、discovery、JWKS 和 token 端点，Zeus 可访问后端登出地址。
+2. 在 Zeus 新建机密客户端，授权码模式、PKCE S256、RS256，范围为 `openid profile email`。若入口是 `https://ark.example.org`，按下表登记地址。确保 Ark 可访问 issuer、discovery、JWKS 和 token 端点。仅在 Zeus 能投递且信任目标证书时登记后端登出地址。
 3. 使用 Manage 服务账号的 `read` 密钥。将 [环境变量示例](configs/example.env) 复制为不入库的 `.env`，填写真实入口、issuer、客户端和密钥。建议使用 HTTPS 访问 Manage。两个 Manage 变量都留空时保持手工台账可用，禁用主机同步。
 4. 通过下方命令构建镜像、检查配置并启动。若未使用 Docker，运行 `make build` 后将同名环境变量注入 `./bin/ark`。程序直接读取进程环境，Compose 负责解析 env 文件。
 
@@ -72,4 +72,4 @@ docker compose -f deploy/compose.yaml --env-file .env up -d
 
 `make test` 运行竞态检查和 Go 静态检查。MySQL 用例默认跳过，设置 `ARK_TEST_MYSQL_DSN` 指向专用空测试库再运行 `go test -count=1 ./internal/cmdb -run TestMySQL`，用例会创建表并保留测试数据。
 
-正式验收时登录后核对主机总数和抽样 IP，连续同步两次确认没有重复建档，验证改备注和归属后再次同步仍保留。创建一条环路应返回 HTTP 409 和 `relation_cycle`。在 Zeus 注销后，用原会话访问 `/api/v1/auth/me` 应返回 401。
+正式验收时登录后核对主机总数和抽样 IP，连续同步两次确认没有重复建档，验证改备注和归属后再次同步仍保留。创建一条环路应返回 HTTP 409 和 `relation_cycle`。从 Ark 退出后，原会话访问 `/api/v1/auth/me` 应返回 401。若从其他应用或 Zeus 退出，只有 Ark 成功接收后端登出通知时才会同步吊销相应会话。未登记或无法投递时，需单独退出 Ark。
