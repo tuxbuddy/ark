@@ -41,7 +41,6 @@ type Config struct {
 	Endpoint            string `yaml:"manage_url" env:"ARK_MANAGE_URL"`
 	APIKey              string `yaml:"manage_api_key" env:"ARK_MANAGE_API_KEY"`
 	AccessToken         string `yaml:"access_token" env:"ARK_ACCESS_TOKEN"`
-	LogoutKey           string `yaml:"logout_key" env:"ARK_LOGOUT_KEY"`
 	ContextToken        string `yaml:"context_token" env:"ARK_CONTEXT_TOKEN"`
 	ContextProjects     string `yaml:"context_projects" env:"ARK_CONTEXT_PROJECTS"`
 	Bindings            string `yaml:"manage_bindings" env:"ARK_MANAGE_BINDINGS"`
@@ -182,9 +181,6 @@ func LoadWithOptions(demo bool, opts LoadOptions) (Config, error) {
 		}
 	default:
 		return c, errors.New("unknown ARK_AUTHORIZATION")
-	}
-	if c.LogoutKey != "" && (len(c.LogoutKey) < 32 || c.ManageConsoleOrigin == "" || c.LogoutKey == c.AccessToken || c.LogoutKey == c.APIKey || c.LogoutKey == c.ContextToken || c.LogoutKey == c.Secret) {
-		return c, errors.New("unified logout requires ARK_MANAGE_CONSOLE_ORIGIN and a dedicated ARK_LOGOUT_KEY (32+ bytes)")
 	}
 	if raw := os.Getenv("ARK_SYNC_INTERVAL"); raw != "" {
 		d, e := time.ParseDuration(raw)

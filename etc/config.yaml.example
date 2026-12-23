@@ -35,11 +35,9 @@ manage_api_key: ""
 manage_bindings: ""
 
 # With a compatible Manage backend, select manage for department permissions.
-# Supply independent random secrets (32+ bytes) to both backends. The logout
-# key also requires manage_console_origin and Manage's ARK_CONSOLE_ORIGIN.
+# Supply independent random secrets (32+ bytes) to both backends.
 authorization: "standalone"
 access_token: ""
-logout_key: ""
 context_token: ""
 context_projects: ""
 

@@ -15,9 +15,9 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
+	"github.com/cloudwego/hertz/pkg/protocol"
 	"github.com/tuxbuddy/ark/internal/cmdb"
 	"github.com/tuxbuddy/ark/internal/config"
-	"github.com/tuxbuddy/ark/internal/peerlogout"
 )
 
 func browserAuth(t *testing.T) (*Auth, *cmdb.Store) {
@@ -40,7 +40,7 @@ func browserAuth(t *testing.T) (*Auth, *cmdb.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.Config{Origin: "https://ark.example.test", Issuer: "https://id.example.test", ClientID: "ark", ManageSource: "prod", ManageConsoleOrigin: "https://m.example.test", AccessToken: strings.Repeat("k", 40), LogoutKey: strings.Repeat("z", 40), ManageAccess: true}
+	cfg := config.Config{Origin: "https://ark.example.test", Issuer: "https://id.example.test", ClientID: "ark", ManageSource: "prod", ManageConsoleOrigin: "https://m.example.test", AccessToken: strings.Repeat("k", 40), ManageAccess: true}
 	return &Auth{cfg: cfg, db: db, realm: "realm", aead: gcm, endSession: cfg.Issuer + "/endsession"}, store
 }
 
@@ -138,43 +138,69 @@ func TestRecheckManageRoleOnEveryRequest(t *testing.T) {
 	check("GET", "/list", "9", 401)
 }
 
-func TestPeerLogoutOnlyThisBrowser(t *testing.T) {
+// TestLogoutFormStandardFlow 标准 RP-Initiated Logout：POST logout 返回登出表单页
+// 地址；表单页以 POST 提交加密保存的 id_token_hint（不进 URL），无 hint 时回退
+// client_id；回调校验 state 后回首页。
+func TestLogoutFormStandardFlow(t *testing.T) {
 	a, _ := browserAuth(t)
 	h := server.New()
 	a.Routes(h)
-	old := time.Now().Add(-time.Minute)
-	for _, pair := range [][3]string{{"first", "42", "a"}, {"duplicate", "42", "a"}, {"other", "42", "b"}, {"different", "33", "c"}} {
-		addSession(t, a, pair[0], pair[1], pair[2], old)
+	now := time.Now()
+	withHint := session{Hash: hash("with-hint"), Realm: a.realm, User: "op", Subject: hash("42"), SID: hash("sid-1"),
+		CreatedAt: now, Expires: now.Add(time.Hour)}
+	rawID := "header.payload.signature"
+	sealed, err := a.sealSessionIDToken(withHint.Hash, rawID)
+	if err != nil || sealed == "" || strings.Contains(sealed, rawID) {
+		t.Fatalf("id_token must be sealed at rest: %q %v", sealed, err)
 	}
-	ticket := func(at time.Time) string {
-		raw, err := peerlogout.Seal(a.cfg.LogoutKey, a.cfg.Issuer, "ark", hash("42"), at)
-		if err != nil {
+	withHint.IDToken = sealed
+	noHint := session{Hash: hash("no-hint"), Realm: a.realm, User: "op", Subject: hash("42"), SID: hash("sid-2"),
+		CreatedAt: now, Expires: now.Add(time.Hour)}
+	for _, s := range []*session{&withHint, &noHint} {
+		if err := a.db.Create(s).Error; err != nil {
 			t.Fatal(err)
 		}
-		return raw
 	}
-	get := func(raw, cookie string, status int) {
-		r := ut.PerformRequest(h.Engine, "GET", peerlogout.Path+"?state="+raw, nil, ut.Header{Key: "Cookie", Value: "ark_session=" + cookie})
-		if r.Code != status || (status == 302 && string(r.Header().Peek("Location")) != a.cfg.ManageConsoleOrigin+"/#/manage/login") {
-			t.Fatalf("peer result %d", r.Code)
+	logout := func(cookie string) (*ut.ResponseRecorder, protocol.Cookie) {
+		t.Helper()
+		rec := ut.PerformRequest(h.Engine, "POST", "/api/v1/auth/logout", nil,
+			ut.Header{Key: "Cookie", Value: "ark_session=" + cookie}, ut.Header{Key: "X-Ark-Request", Value: "1"})
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"next":"https://ark.example.test/api/v1/auth/oidc/logout/start"`) {
+			t.Fatalf("logout code=%d body=%s", rec.Code, rec.Body.String())
 		}
-	}
-	check := func(cookie string, want int64) {
-		var n int64
-		if e := a.db.Model(&session{}).Where("hash = ?", hash(cookie)).Count(&n).Error; e != nil || n != want {
-			t.Fatalf("%s count %d", cookie, n)
+		var c protocol.Cookie
+		c.SetKey("ark_logout")
+		if !rec.Header().Cookie(&c) || len(c.Value()) == 0 {
+			t.Fatal("logout cookie missing")
 		}
+		return rec, c
 	}
-	get("bogus", "first", 400)
-	get(ticket(old.Add(-time.Second)), "first", 302)
-	get(ticket(time.Now()), "different", 302)
-	check("different", 1)
-	check("first", 1)
-	raw := ticket(time.Now())
-	get(raw, "first", 302)
-	check("first", 0)
-	check("duplicate", 0)
-	check("other", 1)
-	get(raw, "other", 302)
-	check("other", 1)
+	// 有 hint：只提交 id_token_hint，不出现 client_id。
+	_, c := logout("with-hint")
+	state, _, _ := strings.Cut(string(c.Value()), ".")
+	page := ut.PerformRequest(h.Engine, "GET", "/api/v1/auth/oidc/logout/start", nil, ut.Header{Key: "Cookie", Value: "ark_logout=" + string(c.Value())})
+	body := page.Body.String()
+	if page.Code != 200 || !strings.HasPrefix(page.Header().Get("Content-Type"), "text/html") ||
+		!strings.Contains(body, `action="https://id.example.test/endsession"`) ||
+		!strings.Contains(body, `name="id_token_hint" value="`+rawID+`"`) || strings.Contains(body, `name="client_id"`) {
+		t.Fatalf("logout form mismatch: code=%d body=%s", page.Code, body)
+	}
+	if strings.Contains(string(page.Header().Peek("Location")), "id_token_hint") {
+		t.Fatal("id_token_hint must not appear in URL")
+	}
+	cb := ut.PerformRequest(h.Engine, "GET", "/api/v1/auth/oidc/logout/callback?state="+state, nil, ut.Header{Key: "Cookie", Value: "ark_logout=" + string(c.Value())})
+	if cb.Code != 302 || string(cb.Header().Peek("Location")) != "/" {
+		t.Fatalf("logout callback code=%d location=%q", cb.Code, cb.Header().Peek("Location"))
+	}
+	var n int64
+	if err := a.db.Model(&session{}).Where("hash = ?", hash("with-hint")).Count(&n).Error; err != nil || n != 0 {
+		t.Fatal("session not revoked", n, err)
+	}
+	// 无 hint（旧会话）：回退 client_id。
+	_, c2 := logout("no-hint")
+	page2 := ut.PerformRequest(h.Engine, "GET", "/api/v1/auth/oidc/logout/start", nil, ut.Header{Key: "Cookie", Value: "ark_logout=" + string(c2.Value())})
+	body2 := page2.Body.String()
+	if page2.Code != 200 || !strings.Contains(body2, `name="client_id" value="ark"`) || strings.Contains(body2, `name="id_token_hint"`) {
+		t.Fatalf("client_id fallback form mismatch: code=%d body=%s", page2.Code, body2)
+	}
 }

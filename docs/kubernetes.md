@@ -29,11 +29,9 @@ Ark 由 [tuxbuddy/ark](https://github.com/tuxbuddy/ark) 独立构建与发布。
 2. 备份 Ark 数据库，在 Ark 设置 `ARK_AUTHORIZATION=manage` 和现有采集配置。切换时旧会话需重新登录一次。先用 Zeus 登录 Manage，管理员分配部门后打开 Ark。仅按完整的 `iss + sub` 匹配，未绑定、禁用、无部门都不能读取资产。权限服务断开时隐藏数据，恢复后可刷新。不要通过删除授权变量来处理服务故障，这会恢复独立模式。
 3. 从 Manage 的「Ark CMDB」进入本部门，或在 Ark 顶栏切换。`member` 只读。`admin` 可维护本部门资产和关系，不能转移部门或操作全库同步。超级管理员在全库视图可运行同步与撤回。部门视图不显示未标记范围的旧变更。移除成员后应立即无法再读取原部门。可用[部署样例](https://github.com/tuxbuddy/deploy/tree/main/k8s/examples/zeus-20)核对配置。
 
-### 同浏览器统一退出
+### 统一退出
 
-两侧另外注入同一个随机 `ARK_LOGOUT_KEY`（至少 32 字节）。Manage 设置 `ARK_CONSOLE_ORIGIN` 为 Ark 的公开 HTTPS 入口，Ark 设置 `ARK_MANAGE_CONSOLE_ORIGIN`。在任一应用点「统一退出」后让浏览器完成 Zeus 和对端的跳转。票据有效期两分钟，回调和对端路径需允许顶层访问。日志中省略查询串。两端旧会话应返回 401，其他设备及本地口令会话保持独立。
-
-未设置退出密钥时只处理发起方和 Zeus。直接从 Zeus 退出或提前关闭跳转页时，对端会话可能保留，仍需依赖可投递的后端通知或在对端退出。
+两个应用各自登记 `backchannel_logout_uris`（`https://<origin>/api/v1/auth/oidc/backchannel-logout`），由 Zeus 在登出时投递标准 Back-Channel Logout token 通知对端吊销会话；Zeus 与接入方只能内网互通时需在 Zeus 开启 `sso.oidc.backchannel_allow_private`。发起方按 RP-Initiated Logout 1.0 先吊销本站会话，再以自动提交的 POST 表单（`id_token_hint`、`post_logout_redirect_uri`、`state`）跳 Zeus endsession，回调校验 state 后回到首页。两个后端的注销彼此独立：其他设备与本地口令会话保留；直接关闭跳转页不影响后端通知。
 
 ## 启用 Manage 业务归属
 

@@ -90,4 +90,4 @@ docker compose -f deploy/compose.yaml --env-file .env up -d
 
 `make test` 运行竞态检查和 Go 静态检查。MySQL 用例默认跳过，设置 `ARK_TEST_MYSQL_DSN` 指向专用空测试库再运行 `go test -count=1 ./internal/cmdb -run TestMySQL`，用例会创建表并保留测试数据。
 
-正式验收时登录后核对主机总数和抽样 IP，连续同步两次确认没有重复建档，验证改备注和归属后再次同步仍保留。创建一条环路应返回 HTTP 409 和 `relation_cycle`。从 Ark 退出后，原会话访问 `/api/v1/auth/me` 应返回 401。两端配置 `ARK_LOGOUT_KEY` 后，从 Manage 或 Ark 发起「统一退出」并完成浏览器跳转，再核对两端旧会话都返回 401。直接在 Zeus 退出、关闭跳转页或其他设备的会话需要单独验证后端登出通知。
+正式验收时登录后核对主机总数和抽样 IP，连续同步两次确认没有重复建档，验证改备注和归属后再次同步仍保留。创建一条环路应返回 HTTP 409 和 `relation_cycle`。从 Ark 退出后，原会话访问 `/api/v1/auth/me` 应返回 401。两端登记 `backchannel_logout_uris`（内网部署需 Zeus 开启 `sso.oidc.backchannel_allow_private`）后，从 Manage、Ark 或直接在 Zeus 发起统一退出，再核对对应设备的旧会话都返回 401，其他设备与本地口令会话保留。

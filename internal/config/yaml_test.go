@@ -25,7 +25,6 @@ manage_source: "prod"
 manage_url: "https://manage.example.org/"
 manage_api_key: "sync-key"
 access_token: "0123456789abcdef0123456789abcdef"
-logout_key: "0123456789abcdef0123456789abcdeg"
 context_token: "fedcba9876543210fedcba9876543210"
 context_projects: "1,2"
 manage_bindings: '{"1":"agent-uuid"}'

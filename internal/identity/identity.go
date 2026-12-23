@@ -37,12 +37,15 @@ const (
 type session struct {
 	Principal string `gorm:"size:512"`
 	CreatedAt time.Time
-	Hash      string    `gorm:"primaryKey;size:64"`
-	User      string    `gorm:"size:256"`
-	Realm     string    `gorm:"size:64;index"`
-	Subject   string    `gorm:"size:64;index"`
-	SID       string    `gorm:"column:sid;size:64;index"`
-	Expires   time.Time `gorm:"index"`
+	Hash      string `gorm:"primaryKey;size:64"`
+	User      string `gorm:"size:256"`
+	Realm     string `gorm:"size:64;index"`
+	Subject   string `gorm:"size:64;index"`
+	SID       string `gorm:"column:sid;size:64;index"`
+	// IDToken 登录时 IdP 签发的 id_token（AES-GCM 密文）：用于 RP-Initiated
+	// Logout 的 id_token_hint；令牌只留后端，不下发浏览器。
+	IDToken string    `gorm:"column:id_token;type:text"`
+	Expires time.Time `gorm:"index"`
 }
 type logoutEvent struct {
 	Hash    string    `gorm:"primaryKey;size:64"`
@@ -52,6 +55,7 @@ type Auth struct {
 	cfg               config.Config
 	db                *gorm.DB
 	oauth             oauth2.Config
+	provider          *oidc.Provider
 	verifier          *oidc.IDTokenVerifier
 	aead              cipher.AEAD
 	endSession, realm string
@@ -93,6 +97,7 @@ func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Auth, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.provider = provider
 	a.verifier = provider.VerifierContext(clientCtx, &oidc.Config{ClientID: cfg.ClientID, SupportedSigningAlgs: []string{oidc.RS256}})
 	a.oauth = oauth2.Config{Endpoint: provider.Endpoint(), ClientID: cfg.ClientID, ClientSecret: cfg.Secret,
 		RedirectURL: cfg.Origin + prefix + "/callback", Scopes: []string{oidc.ScopeOpenID, "profile", "email"}}
@@ -119,10 +124,8 @@ func (a *Auth) Routes(h *server.Hertz) {
 	h.GET(prefix+"/login", a.login)
 	h.GET(prefix+"/callback", a.callback)
 	h.POST(prefix+"/backchannel-logout", a.backchannel)
+	h.GET(prefix+"/logout/start", a.logoutStart)
 	h.GET(prefix+"/logout/callback", a.logoutCallback)
-	if a.cfg.LogoutKey != "" {
-		h.GET(prefix+"/logout/peer", a.peerLogout)
-	}
 	h.POST("/api/v1/auth/logout", a.Require, a.logout)
 }
 func reject(c *app.RequestContext, status int, code string) {
@@ -176,6 +179,53 @@ func (a *Auth) permits(subjectHash string) bool {
 
 func cookie(c *app.RequestContext, name, value string, ttl int) {
 	c.SetCookie(name, value, ttl, "/", "", protocol.CookieSameSiteLaxMode, true, true)
+}
+
+// sealSessionIDToken 加密会话关联的 id_token（AAD 绑定会话 hash，防跨会话挪用）。
+func (a *Auth) sealSessionIDToken(sessionHash, raw string) (string, error) {
+	if raw == "" || sessionHash == "" {
+		return "", nil
+	}
+	sealed := a.aead.Seal(nil, nil, []byte(raw), []byte("idtoken:"+a.realm+":"+sessionHash))
+	return base64.RawURLEncoding.EncodeToString(sealed), nil
+}
+
+// openSessionIDToken 解密会话关联的 id_token；缺失/篡改/跨会话返回空串。
+func (a *Auth) openSessionIDToken(sessionHash, sealed string) string {
+	if sessionHash == "" || sealed == "" {
+		return ""
+	}
+	buf, err := base64.RawURLEncoding.DecodeString(sealed)
+	if err != nil || len(buf) == 0 {
+		return ""
+	}
+	raw, err := a.aead.Open(nil, nil, buf, []byte("idtoken:"+a.realm+":"+sessionHash))
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+// sealLogoutHint 加密登出 Cookie 携带的 id_token（AAD 绑定 state）。
+func (a *Auth) sealLogoutHint(state, raw string) (string, error) {
+	sealed := a.aead.Seal(nil, nil, []byte(raw), []byte("logouthint:"+a.realm+":"+state))
+	return base64.RawURLEncoding.EncodeToString(sealed), nil
+}
+
+// openLogoutHint 解密登出 Cookie 携带的 id_token；失败返回空串（回退 client_id）。
+func (a *Auth) openLogoutHint(state, sealed string) string {
+	if state == "" || sealed == "" {
+		return ""
+	}
+	buf, err := base64.RawURLEncoding.DecodeString(sealed)
+	if err != nil || len(buf) == 0 {
+		return ""
+	}
+	raw, err := a.aead.Open(nil, nil, buf, []byte("logouthint:"+a.realm+":"+state))
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 type flow struct {
@@ -245,6 +295,12 @@ func (a *Auth) callback(ctx context.Context, c *app.RequestContext) {
 		c.Redirect(302, []byte(failed))
 		return
 	}
+	// zeus 对接标准 §4.1.5：用 UserInfo 核对 sub 与 ID Token 一致（令牌只留后端）。
+	userInfo, err := a.provider.UserInfo(ctx, oauth2.StaticTokenSource(tok))
+	if err != nil || userInfo.Subject == "" || userInfo.Subject != id.Subject {
+		c.Redirect(302, []byte(failed))
+		return
+	}
 	if !a.permits(hash(id.Subject)) {
 		cookie(c, sessionCookie, "", -1)
 		c.Redirect(302, []byte(denied))
@@ -259,6 +315,11 @@ func (a *Auth) callback(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	s := session{Hash: hash(sid), Realm: a.realm, Subject: hash(id.Subject), SID: hash(info.SID), User: info.Username, Expires: time.Now().Add(12 * time.Hour)}
+	// id_token 只用于登出 hint，加密后随会话保存（AAD 绑定会话 hash）。
+	if s.IDToken, err = a.sealSessionIDToken(s.Hash, rawID); err != nil {
+		c.Redirect(302, []byte(failed))
+		return
+	}
 	if a.cfg.ManageAccess {
 		if len(id.Subject) > 255 {
 			c.Redirect(302, []byte(failed))

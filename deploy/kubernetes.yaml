@@ -52,15 +52,11 @@ spec:
             # - {name: ARK_MANAGE_CONSOLE_ORIGIN, value: "https://manage.example.org"}
             - {name: ARK_MANAGE_URL, value: "http://manage-service.manage.svc.cluster.local:18080"}
             # To enable department permissions, set the same source on Manage.
-            # For unified logout also enable ARK_MANAGE_CONSOLE_ORIGIN above.
             # - {name: ARK_MANAGE_SOURCE, value: "primary"}
             # - {name: ARK_AUTHORIZATION, value: "manage"}
             # - name: ARK_ACCESS_TOKEN
             #   valueFrom:
             #     secretKeyRef: {name: ark-access-v1, key: access-token}
-            # - name: ARK_LOGOUT_KEY
-            #   valueFrom:
-            #     secretKeyRef: {name: ark-access-v1, key: logout-key}
             - {name: ARK_SYNC_INTERVAL, value: "5m"}
             - {name: ARK_DB_DSN, value: "/app/data/ark.db"}
             - name: ARK_OIDC_CLIENT_SECRET

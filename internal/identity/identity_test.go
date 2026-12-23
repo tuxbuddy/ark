@@ -32,9 +32,41 @@ func TestZeusSession(t *testing.T) {
 	}
 	mock := &oidctest.Server{PublicKeys: []oidctest.PublicKey{{PublicKey: &key.PublicKey, KeyID: "dev", Algorithm: "RS256"}}}
 	var authorization atomic.Value
+	var userinfoSub atomic.Value
 	var issuer string
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/token" {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			rec := httptest.NewRecorder()
+			mock.ServeHTTP(rec, r)
+			var doc map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			doc["userinfo_endpoint"] = "http://" + r.Host + "/userinfo"
+			doc["end_session_endpoint"] = "http://" + r.Host + "/endsession"
+			for k, vv := range rec.Header() {
+				for _, v := range vv {
+					w.Header().Add(k, v)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(doc)
+			return
+		case "/userinfo":
+			if r.Header.Get("Authorization") != "Bearer stub" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			sub, _ := userinfoSub.Load().(string)
+			if sub == "" {
+				sub = "7"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"sub": sub})
+			return
+		case "/token":
+		default:
 			mock.ServeHTTP(w, r)
 			return
 		}
@@ -110,6 +142,19 @@ func TestZeusSession(t *testing.T) {
 		t.Fatal("session for removed subject accepted")
 	}
 	login("not-allowed")
+	// UserInfo sub 与 id_token 不一致时拒绝登录（标准 §4.1.5），不建立会话。
+	userinfoSub.Store("other")
+	{
+		r := get(prefix+"/login", "")
+		u, _ := url.Parse(string(r.Header().Peek("Location")))
+		authorization.Store(u.Query())
+		cookie := strings.Split(string(r.Header().Peek("Set-Cookie")), ";")[0]
+		bad := get(prefix+"/callback?state="+u.Query().Get("state")+"&code=mismatch", cookie)
+		if string(bad.Header().Peek("Location")) != failed {
+			t.Fatalf("userinfo sub mismatch accepted: %q", bad.Header().Peek("Location"))
+		}
+	}
+	userinfoSub.Store("")
 	var count int64
 	if err := db.Model(&session{}).Count(&count).Error; err != nil || count != 2 {
 		t.Fatal("unexpected session created", count, err)
@@ -154,4 +199,5 @@ func TestZeusSession(t *testing.T) {
 	if get("/me", s2).Code != 401 {
 		t.Fatal("local session still valid")
 	}
+
 }
