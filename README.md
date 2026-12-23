@@ -8,13 +8,29 @@ Ark 是 TuxBuddy 组织独立维护的轻量 CMDB，正式仓库为 [tuxbuddy/ar
 
 ## 本机试用
 
-需要 Go 1.27。运行 `make demo`，打开 [本机资产台账](http://127.0.0.1:18086/)。端口冲突时可运行 `ARK_ADDR=127.0.0.1:18087 make demo`。演示仅接受指定的回环地址，数据库在内存中，不读取正式的数据库、Manage 或 Zeus 配置。重启恢复 24 台示例主机、4 个集群、8 个应用和 3 位负责人。
+需要 Go 1.27。运行 `make demo`，打开 [本机资产台账](http://127.0.0.1:18086/)。端口冲突时可运行 `ARK_ADDR=127.0.0.1:18087 make demo`。演示仅接受指定的回环地址，数据库在内存中，不使用正式的数据库、Manage 或 Zeus 配置。重启恢复 24 台示例主机、4 个集群、8 个应用和 3 位负责人。
 
 1. 在「未归属主机」里选择 `worker-01`，进入「关联关系」，添加归属「生产集群」。
 2. 点「查看拓扑」，沿生产集群进入负责人。点当前节点可查看属性，也能从「管理关系」中解除归属。
 3. 回到主机编辑备注，在「变更记录」中检查修改前后的值和操作人。
 
 ![以集群为中心的关系拓扑](docs/topology.png)
+
+## 配置
+
+主配置模板为 [etc/config.yaml.example](etc/config.yaml.example)。复制为不入库的 `etc/config.yaml`（或按环境命名 `etc/config-${ARK_ENV}.yaml`，`ARK_ENV` 默认 `local`）并填写。现有纯环境变量部署无需此文件：`etc/config.yaml` 与 `etc/config-${ARK_ENV:-local}.yaml` 都不存在时，程序保持直接读取 `ARK_*` 环境变量运行；[configs/example.env](configs/example.env) 保留为环境变量兼容参考。
+
+- 加载入口：`ark -config <path>` 显式指定 YAML 文件；未指定时依次查找 `etc/config.yaml`、`etc/config-${ARK_ENV:-local}.yaml`。YAML 未知键会启动失败。
+- 优先级：环境变量 `ARK_*` > YAML > 内置默认值。环境变量与 YAML 同时存在时，非空的 `ARK_*` 覆盖 YAML 对应字段。
+- 字段命名：YAML 字段名即现有环境变量去掉 `ARK_` 前缀后的小写形式（例如 `ARK_OIDC_CLIENT_ID` ↔ `oidc_client_id`、`ARK_MANAGE_URL` ↔ `manage_url`、`ARK_DB_DSN` ↔ `db_dsn`）。`authorization` 取 `standalone` 或 `manage`，`sync_interval` 使用 Go duration 字符串（如 `5m`）。
+- 名单字段：`oidc_allowed_subjects` 在 YAML 中是字符串列表，在环境变量 `ARK_OIDC_ALLOWED_SUBJECTS` 中用英文逗号分隔。未设置表示仅依赖 Zeus 准入；显式空值、空项或通配符会导致启动失败。
+- 演示模式：`-demo` 或 YAML `demo: true` 只接受 `127.0.0.1:<port>`，强制使用内存 SQLite，并忽略数据库、OIDC 与 Manage 配置（`ARK_ADDR` 仍可覆盖监听地址）。
+
+```sh
+cp etc/config.yaml.example etc/config.yaml
+# 编辑 etc/config.yaml 后运行；环境变量仍可覆盖 YAML
+./bin/ark -config etc/config.yaml
+```
 
 ## 正式部署
 
@@ -28,8 +44,8 @@ K3s 环境参考 [Kubernetes 部署说明](docs/kubernetes.md)。以下为单机
 
 1. 为 Ark 设置固定 HTTPS 入口，由同机反向代理转发到 `127.0.0.1:18086`。勿暴露演示进程或为写接口开启跨域访问。
 2. 在 Zeus 新建机密客户端，授权码模式、PKCE S256、RS256，范围为 `openid profile email`。若入口是 `https://ark.example.org`，按下表登记地址。确保 Ark 可访问 issuer、discovery、JWKS 和 token 端点。仅在 Zeus 能投递且信任目标证书时登记后端登出地址。
-3. 使用 Manage 服务账号的 `read` 密钥。将 [环境变量示例](configs/example.env) 复制为不入库的 `.env`，填写真实入口、issuer、客户端和密钥。建议使用 HTTPS 访问 Manage。两个 Manage 变量都留空时保持手工台账可用，禁用主机同步。
-4. 通过下方命令构建镜像、检查配置并启动。若未使用 Docker，运行 `make build` 后将同名环境变量注入 `./bin/ark`。程序直接读取进程环境，Compose 负责解析 env 文件。
+3. 使用 Manage 服务账号的 `read` 密钥。将 [配置模板](etc/config.yaml.example) 复制为不入库的 `etc/config.yaml` 并填写真实入口、issuer、客户端和密钥；也可继续使用环境变量（[configs/example.env](configs/example.env) 为兼容参考，环境变量优先于 YAML）。建议使用 HTTPS 访问 Manage。`manage_url` 与 `manage_api_key` 都留空时保持手工台账可用，禁用主机同步。
+4. 通过下方命令构建镜像、检查配置并启动。若未使用 Docker，运行 `make build` 后运行 `./bin/ark`（可用 `-config` 指定 YAML，或注入 `ARK_*` 环境变量）。`deploy/compose.yaml` 仍通过 `.env`/`ARK_*` 注入配置，无需修改即可工作；使用 YAML 时可将 `etc/config.yaml` 挂载到容器 `/app/etc/config.yaml` 或通过 `-config` 指定路径，容器内的 `ARK_*` 环境变量会覆盖 YAML。Compose 负责解析 env 文件。
 
 | Zeus 登记项 | 完整地址示例 |
 | --- | --- |
