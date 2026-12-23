@@ -1,0 +1,46 @@
+# Ark 配置模板：复制为 etc/config.yaml（或 etc/config-${ARK_ENV:-local}.yaml）。
+# 优先级：ARK_* 环境变量 > YAML > 内置默认值。
+# 现有纯环境变量部署无需此文件；ark 仍可直接读取进程环境运行。
+# 各字段与现有环境变量一一对应（例如 addr ↔ ARK_ADDR，oidc_client_id ↔ ARK_OIDC_CLIENT_ID）。
+# 使用 -config 可显式指定配置文件路径；-demo / demo: true 只接受 127.0.0.1 监听，
+# 使用内存数据库并忽略以下数据库、OIDC 与 Manage 配置。
+
+addr: "127.0.0.1:18086"
+demo: false
+
+db_driver: "sqlite"
+db_dsn: "data/ark.db"
+# For MySQL use a separate database with a parseTime-enabled DSN.
+# db_driver: "mysql"
+# db_dsn: "ark:password@tcp(mysql:3306)/ark?charset=utf8mb4&parseTime=true&loc=UTC"
+
+origin: "https://ark.example.org"
+
+oidc_issuer: "https://zeus.example.org"
+# Optional HTTPS gateway for legacy issuers. See docs/kubernetes.md.
+oidc_transport_origin: ""
+oidc_client_id: "ark"
+oidc_client_secret: ""
+# Optional. Use exact sub values assigned by this issuer. Omit to use Zeus admission alone.
+# An explicit empty list, empty item or wildcard fails startup.
+# oidc_allowed_subjects: ["123", "456"]
+
+# Optional operator-facing HTTPS origin. Independent of the internal sync URL.
+manage_console_origin: ""
+
+# Optional scoped inventory and read API. See docs/kubernetes.md.
+manage_source: ""
+manage_url: ""
+manage_api_key: ""
+manage_bindings: ""
+
+# With a compatible Manage backend, select manage for department permissions.
+# Supply independent random secrets (32+ bytes) to both backends. The logout
+# key also requires manage_console_origin and Manage's ARK_CONSOLE_ORIGIN.
+authorization: "standalone"
+access_token: ""
+logout_key: ""
+context_token: ""
+context_projects: ""
+
+sync_interval: "5m"

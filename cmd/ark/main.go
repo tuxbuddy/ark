@@ -19,14 +19,15 @@ import (
 
 func main() {
 	demo := flag.Bool("demo", false, "local demo, sample data in memory only")
+	configPath := flag.String("config", "", "YAML config file (default: etc/config.yaml or etc/config-${ARK_ENV:-local}.yaml; ARK_* env overrides YAML)")
 	flag.Parse()
-	if err := run(*demo); err != nil {
+	if err := run(*demo, *configPath); err != nil {
 		logx.Error("ark startup failed", "error", err)
 		os.Exit(1)
 	}
 }
-func run(demo bool) error {
-	cfg, err := config.Load(demo)
+func run(demo bool, configPath string) error {
+	cfg, err := config.LoadWithOptions(demo, config.LoadOptions{Path: configPath})
 	if err != nil {
 		return err
 	}
