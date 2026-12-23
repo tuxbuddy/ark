@@ -9,13 +9,13 @@ require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/glebarez/sqlite v1.11.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
-	github.com/oekit/authx v0.23.0
+	github.com/oekit/authx v0.24.0
 	github.com/oekit/bootstrap v0.9.2
-	github.com/oekit/concurrency v0.54.0
-	github.com/oekit/gormx v0.21.1
-	github.com/oekit/hertz v0.22.0
-	github.com/oekit/logx v0.18.0
-	github.com/oekit/pkg v0.87.0
+	github.com/oekit/concurrency v0.55.0
+	github.com/oekit/gormx v0.22.0
+	github.com/oekit/hertz v0.22.1
+	github.com/oekit/logx v0.19.0
+	github.com/oekit/pkg v0.88.1
 	golang.org/x/oauth2 v0.38.0
 	gopkg.in/yaml.v3 v3.0.1
 	gorm.io/driver/mysql v1.6.0
@@ -44,7 +44,7 @@ require (
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.2.2 // indirect
-	github.com/oekit/core v0.24.0 // indirect
+	github.com/oekit/core v0.25.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
