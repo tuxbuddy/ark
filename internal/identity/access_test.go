@@ -139,8 +139,8 @@ func TestRecheckManageRoleOnEveryRequest(t *testing.T) {
 }
 
 // TestLogoutFormStandardFlow 标准 RP-Initiated Logout：POST logout 返回登出表单页
-// 地址；表单页以 POST 提交加密保存的 id_token_hint（不进 URL），无 hint 时回退
-// client_id；回调校验 state 后回首页。
+// 地址；表单页以 POST 提交加密保存的 id_token_hint（不进 URL）；回调校验 state
+// 后回首页。无 hint 会话仅本地登出，不发起缺 hint 的登出。
 func TestLogoutFormStandardFlow(t *testing.T) {
 	a, _ := browserAuth(t)
 	h := server.New()
@@ -161,7 +161,7 @@ func TestLogoutFormStandardFlow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	logout := func(cookie string) (*ut.ResponseRecorder, protocol.Cookie) {
+	logout := func(cookie string) (*ut.ResponseRecorder, *protocol.Cookie) {
 		t.Helper()
 		rec := ut.PerformRequest(h.Engine, "POST", "/api/v1/auth/logout", nil,
 			ut.Header{Key: "Cookie", Value: "ark_session=" + cookie}, ut.Header{Key: "X-Ark-Request", Value: "1"})
@@ -173,7 +173,7 @@ func TestLogoutFormStandardFlow(t *testing.T) {
 		if !rec.Header().Cookie(&c) || len(c.Value()) == 0 {
 			t.Fatal("logout cookie missing")
 		}
-		return rec, c
+		return rec, &c
 	}
 	// 有 hint：只提交 id_token_hint，不出现 client_id。
 	_, c := logout("with-hint")
@@ -196,11 +196,23 @@ func TestLogoutFormStandardFlow(t *testing.T) {
 	if err := a.db.Model(&session{}).Where("hash = ?", hash("with-hint")).Count(&n).Error; err != nil || n != 0 {
 		t.Fatal("session not revoked", n, err)
 	}
-	// 无 hint（旧会话）：回退 client_id。
-	_, c2 := logout("no-hint")
-	page2 := ut.PerformRequest(h.Engine, "GET", "/api/v1/auth/oidc/logout/start", nil, ut.Header{Key: "Cookie", Value: "ark_logout=" + string(c2.Value())})
-	body2 := page2.Body.String()
-	if page2.Code != 200 || !strings.Contains(body2, `name="client_id" value="ark"`) || strings.Contains(body2, `name="id_token_hint"`) {
-		t.Fatalf("client_id fallback form mismatch: code=%d body=%s", page2.Code, body2)
+	// 无 hint（升级前旧会话）：仅本地登出并回首页，不发起缺 hint 的登出，也不下发登出 Cookie。
+	rec2 := ut.PerformRequest(h.Engine, "POST", "/api/v1/auth/logout", nil,
+		ut.Header{Key: "Cookie", Value: "ark_session=no-hint"}, ut.Header{Key: "X-Ark-Request", Value: "1"})
+	if rec2.Code != 200 || !strings.Contains(rec2.Body.String(), `"next":"/"`) {
+		t.Fatalf("no-hint logout code=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+	var noHintCookie protocol.Cookie
+	noHintCookie.SetKey("ark_logout")
+	if rec2.Header().Cookie(&noHintCookie) {
+		t.Fatal("no-hint logout must not issue logout cookie")
+	}
+	page2 := ut.PerformRequest(h.Engine, "GET", "/api/v1/auth/oidc/logout/start", nil, ut.Header{Key: "Cookie", Value: "ark_logout=onlystate"})
+	if page2.Code != 400 {
+		t.Fatalf("logout/start without valid hint code=%d, want 400", page2.Code)
+	}
+	var n2 int64
+	if err := a.db.Model(&session{}).Where("hash = ?", hash("no-hint")).Count(&n2).Error; err != nil || n2 != 0 {
+		t.Fatal("no-hint session not revoked locally", n2, err)
 	}
 }

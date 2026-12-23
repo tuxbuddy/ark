@@ -79,7 +79,13 @@ func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Auth, error) {
 			a.allowedSubjects[hash(subject)] = true
 		}
 	}
-	a.client = &http.Client{Timeout: 10 * time.Second}
+	// 复用连接池并开启 HTTP/2：登录换票、UserInfo、登出端点校验共用该客户端。
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = 32
+	transport.MaxIdleConnsPerHost = 8
+	transport.IdleConnTimeout = 90 * time.Second
+	transport.TLSHandshakeTimeout = 5 * time.Second
+	a.client = &http.Client{Timeout: 10 * time.Second, Transport: transport}
 	if cfg.OIDCTransportOrigin != "" {
 		issuer, err := url.Parse(cfg.Issuer)
 		if err != nil {
@@ -89,7 +95,7 @@ func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Auth, error) {
 		if err != nil || target.Scheme != "https" || target.Host == "" {
 			return nil, errors.New("invalid HTTPS transport origin")
 		}
-		a.client.Transport = &oidcTransport{issuer: issuer, target: target, base: http.DefaultTransport}
+		a.client.Transport = &oidcTransport{issuer: issuer, target: target, base: transport}
 		a.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	clientCtx := oidc.ClientContext(ctx, a.client)
@@ -212,7 +218,7 @@ func (a *Auth) sealLogoutHint(state, raw string) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-// openLogoutHint 解密登出 Cookie 携带的 id_token；失败返回空串（回退 client_id）。
+// openLogoutHint 解密登出 Cookie 携带的 id_token；缺失/篡改返回空串（不发起登出）。
 func (a *Auth) openLogoutHint(state, sealed string) string {
 	if state == "" || sealed == "" {
 		return ""

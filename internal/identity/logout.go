@@ -15,28 +15,16 @@ import (
 )
 
 // Repeated SSO entry in a single browser can issue several Ark cookies for
-// the same Zeus sid. Revoke all of them, never another device's sessions.
+// the same Zeus sid. Revoke all of them (issued before this logout), never
+// another device's sessions. Single DELETE avoids a SELECT + IN round trip.
 func (a *Auth) revokeBrowser(tx *gorm.DB, s session, before time.Time) error {
-	q := tx.Where("realm = ? AND subject = ?", a.realm, s.Subject)
+	q := tx.Where("realm = ? AND subject = ? AND created_at <= ?", a.realm, s.Subject, before)
 	if s.SID != "" && s.SID != hash("") {
 		q = q.Where("sid = ?", s.SID)
 	} else {
 		q = q.Where("hash = ?", s.Hash)
 	}
-	var candidates []session
-	if err := q.Select("hash", "created_at").Find(&candidates).Error; err != nil {
-		return err
-	}
-	var ids []string
-	for _, candidate := range candidates {
-		if !candidate.CreatedAt.After(before) {
-			ids = append(ids, candidate.Hash)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	return tx.Where("hash IN ?", ids).Delete(&session{}).Error
+	return q.Delete(&session{}).Error
 }
 
 // logoutCookie 登出流程的 HttpOnly Cookie：<state>.<加密 id_token hint>。
@@ -62,15 +50,12 @@ func (a *Auth) logout(ctx context.Context, c *app.RequestContext) {
 	next := "/"
 	end, err := url.Parse(a.endSession)
 	state, e := uidgen.RandomHexE(24)
-	if err == nil && e == nil && a.allowedLogoutURL(end) {
-		value := state
-		if hint := a.openSessionIDToken(s.Hash, s.IDToken); hint != "" {
-			if sealed, err := a.sealLogoutHint(state, hint); err == nil {
-				value = state + "." + sealed
-			}
+	hint := a.openSessionIDToken(s.Hash, s.IDToken)
+	if err == nil && e == nil && hint != "" && a.allowedLogoutURL(end) {
+		if sealed, err := a.sealLogoutHint(state, hint); err == nil {
+			cookie(c, logoutCookie, state+"."+sealed, 600)
+			next = a.cfg.Origin + prefix + "/logout/start"
 		}
-		cookie(c, logoutCookie, value, 600)
-		next = a.cfg.Origin + prefix + "/logout/start"
 	}
 	c.JSON(200, map[string]any{"code": 0, "data": map[string]string{"next": next}})
 }
@@ -106,7 +91,7 @@ var logoutFormTmpl = template.Must(template.New("ark-logout").Parse(`<!doctype h
 // renderLogoutForm 输出 200 text/html 自动提交表单页（无 store、无来源页、禁框）。
 func (a *Auth) renderLogoutForm(c *app.RequestContext, action string, values url.Values) {
 	page := logoutPage{Action: action}
-	for _, name := range []string{"id_token_hint", "client_id", "post_logout_redirect_uri", "state"} {
+	for _, name := range []string{"id_token_hint", "post_logout_redirect_uri", "state"} {
 		if v := values.Get(name); v != "" {
 			page.Fields = append(page.Fields, logoutField{Name: name, Value: v})
 		}
@@ -126,10 +111,16 @@ func (a *Auth) renderLogoutForm(c *app.RequestContext, action string, values url
 }
 
 // logoutStart 处理 GET /api/v1/auth/oidc/logout/start：读取登出 Cookie 的 state 与
-// 加密 id_token，输出自动提交 POST 表单到 zeus end_session_endpoint；无 hint 时回退 client_id。
+// 加密 id_token，输出自动提交 POST 表单到 zeus end_session_endpoint。
+// 缺少有效 id_token_hint 时拒绝（不发起缺失 hint 的标准登出）。
 func (a *Auth) logoutStart(_ context.Context, c *app.RequestContext) {
-	state, sealed, _ := strings.Cut(strings.TrimSpace(string(c.Cookie(logoutCookie))), ".")
-	if state == "" || strings.ContainsAny(state, ".<>\"'") {
+	state, sealed, ok := strings.Cut(strings.TrimSpace(string(c.Cookie(logoutCookie))), ".")
+	if !ok || state == "" || strings.ContainsAny(state, ".<>\"'") {
+		reject(c, 400, "invalid_state")
+		return
+	}
+	hint := a.openLogoutHint(state, sealed)
+	if hint == "" {
 		reject(c, 400, "invalid_state")
 		return
 	}
@@ -141,11 +132,7 @@ func (a *Auth) logoutStart(_ context.Context, c *app.RequestContext) {
 	values := url.Values{}
 	values.Set("post_logout_redirect_uri", a.cfg.Origin+prefix+"/logout/callback")
 	values.Set("state", state)
-	if hint := a.openLogoutHint(state, sealed); hint != "" {
-		values.Set("id_token_hint", hint)
-	} else {
-		values.Set("client_id", a.cfg.ClientID)
-	}
+	values.Set("id_token_hint", hint)
 	a.renderLogoutForm(c, end.String(), values)
 }
 
