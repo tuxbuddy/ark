@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests
+        run: go test ./... -count=1
+
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race detector
+        run: go test -race ./... -count=1
+
+  # 契约快照新鲜度门禁：docs/openapi.json 与 docs/routes.json 由
+  # `go generate ./docs`（cmd/contract）从 idl/openapi.yaml 生成并 embed 进二进制。
+  # 改了契约却没重新生成（或生成器与快照漂移）时这里红。
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Regenerate openapi/routes snapshots
+        run: go generate ./docs
+      - name: Snapshots must be fresh
+        run: |
+          if ! git diff --exit-code -- docs/openapi.json docs/routes.json; then
+            echo "::error::docs/openapi.json 或 docs/routes.json 与 idl/openapi.yaml 不同步，请运行 make gen 后提交"
+            exit 1
+          fi
