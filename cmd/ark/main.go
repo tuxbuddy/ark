@@ -69,6 +69,11 @@ func run(demo bool, configPath string) error {
 		if err = syncer.EnableInventory(cfg.ManageSource, cfg.Bindings); err != nil {
 			return err
 		}
+		if cfg.ProjectKeyDir != "" {
+			if err = syncer.EnableProjectKeys(cfg.ProjectKeyDir, cfg.SyncProjects); err != nil {
+				return err
+			}
+		}
 		h, err := web.New(cfg, store, syncer, auth)
 		if err != nil {
 			return err

@@ -44,7 +44,7 @@ K3s 环境参考 [Kubernetes 部署说明](docs/kubernetes.md)。以下为单机
 
 1. 为 Ark 设置固定 HTTPS 入口，由同机反向代理转发到 `127.0.0.1:18086`。勿暴露演示进程或为写接口开启跨域访问。
 2. 在 Zeus 新建机密客户端，授权码模式、PKCE S256、RS256，范围为 `openid profile email`。若入口是 `https://ark.example.org`，按下表登记地址。确保 Ark 可访问 issuer、discovery、JWKS 和 token 端点。仅在 Zeus 能投递且信任目标证书时登记后端登出地址。
-3. 使用 Manage 服务账号的 `read` 密钥。将 [配置模板](etc/config.yaml.example) 复制为不入库的 `etc/config.yaml` 并填写真实入口、issuer、客户端和密钥；也可继续使用环境变量（[configs/example.env](configs/example.env) 为兼容参考，环境变量优先于 YAML）。建议使用 HTTPS 访问 Manage。`manage_url` 与 `manage_api_key` 都留空时保持手工台账可用，禁用主机同步。
+3. Manage v0.8+ 建议使用独立的 `agents:read` 项目密钥。多项目同步填写 `ARK_MANAGE_SOURCE`、`ARK_MANAGE_PROJECTS=7,8` 和 `ARK_MANAGE_PROJECT_KEY_DIR=/run/secrets/manage`，分别挂载文件 `7`、`8`，同时留空 `ARK_MANAGE_API_KEY`。SDK v0.2.0 每次请求重读密钥，任一项目的目录、集群或主机清单不完整时，整批保留原台账。原单密钥方式仍可用，旧 `read` 凭据具有全局权限。将 [配置模板](etc/config.yaml.example) 复制为不入库的 `etc/config.yaml` 并填写真实入口、issuer、客户端和密钥；也可继续使用环境变量（[configs/example.env](configs/example.env) 为兼容参考，环境变量优先于 YAML）。建议使用 HTTPS 访问 Manage。`manage_url` 与 `manage_api_key` 都留空时保持手工台账可用，禁用主机同步。
 4. 通过下方命令构建镜像、检查配置并启动。若未使用 Docker，运行 `make build` 后运行 `./bin/ark`（可用 `-config` 指定 YAML，或注入 `ARK_*` 环境变量）。`deploy/compose.yaml` 仍通过 `.env`/`ARK_*` 注入配置，无需修改即可工作；使用 YAML 时可将 `etc/config.yaml` 挂载到容器 `/app/etc/config.yaml` 或通过 `-config` 指定路径，容器内的 `ARK_*` 环境变量会覆盖 YAML。Compose 负责解析 env 文件。
 
 | Zeus 登记项 | 完整地址示例 |
