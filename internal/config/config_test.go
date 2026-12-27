@@ -99,3 +99,35 @@ func TestManageAuthorizationConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectKeyConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	for k, v := range map[string]string{
+		"ARK_DB_DRIVER": "sqlite", "ARK_MANAGE_URL": "https://manage.example.org", "ARK_MANAGE_API_KEY": "",
+		"ARK_ORIGIN": "https://ark.example.org", "ARK_OIDC_ISSUER": "https://id.example.org",
+		"ARK_OIDC_CLIENT_ID": "ark", "ARK_OIDC_CLIENT_SECRET": "test", "ARK_MANAGE_SOURCE": "main",
+		"ARK_MANAGE_PROJECTS": "7, 8", "ARK_MANAGE_PROJECT_KEY_DIR": dir,
+	} {
+		t.Setenv(k, v)
+	}
+	c, err := Load(false)
+	if err != nil || c.ProjectKeyDir != dir || len(c.SyncProjects) != 2 || c.SyncProjects[0] != 7 || c.SyncProjects[1] != 8 {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"", "0", "7,7", "07", "-8", "1,", "*", "abc"} {
+		t.Setenv("ARK_MANAGE_PROJECTS", s)
+		if _, err = Load(false); err == nil {
+			t.Fatal("bad projects", s)
+		}
+	}
+	t.Setenv("ARK_MANAGE_PROJECTS", "7")
+	t.Setenv("ARK_MANAGE_API_KEY", "legacy")
+	if _, err = Load(false); err == nil {
+		t.Fatal("mixed credentials")
+	}
+	t.Setenv("ARK_MANAGE_API_KEY", "")
+	t.Setenv("ARK_MANAGE_PROJECT_KEY_DIR", "relative")
+	if _, err = Load(false); err == nil {
+		t.Fatal("relative key directory")
+	}
+}

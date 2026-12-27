@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/httpjson"
 	"github.com/tuxbuddy/ark/internal/cmdb"
+	tuxbuddy "github.com/tuxbuddy/manage-service/sdk"
+	"github.com/tuxbuddy/manage-service/sdk/inventory"
 )
 
 type Status struct {
@@ -26,6 +29,8 @@ type Status struct {
 type Sync struct {
 	store         *cmdb.Store
 	endpoint, key string
+	keys          tuxbuddy.ProjectKeys
+	projects      []uint64
 	source        string
 	approved      map[string]string
 	client        *http.Client
@@ -41,59 +46,40 @@ func New(s *cmdb.Store, endpoint, key string) *Sync {
 }
 func (s *Sync) Status() Status { s.mu.Lock(); defer s.mu.Unlock(); return s.status }
 
-type response[T any] struct {
-	Code *int `json:"code"`
-	Data struct {
-		List  []T  `json:"list"`
-		Page  int  `json:"page"`
-		Total *int `json:"total"`
-		Size  int  `json:"page_size"`
-	} `json:"data"`
+// fetch keeps Ark's retry budget, credentials and redirect policy at the edge.
+func (s *Sync) fetcher(key tuxbuddy.APIKeySource) inventory.Fetch {
+	return func(ctx context.Context, path string) ([]byte, error) {
+		return s.fetch(ctx, path, key)
+	}
 }
 
-func fetch[T any](ctx context.Context, s *Sync, path string, unpaged bool) ([]T, error) {
-	var result []T
-	total, size := -1, 100
-	for page := 1; ; page++ {
-		req := httpjson.Request{
-			URL:    fmt.Sprintf("%s/api/v1/%s?page=%d&page_size=%d", s.endpoint, path, page, size),
-			Header: func(h http.Header) { h.Set("X-API-Key", s.key) },
-		}
-		raw, err := retry.DoValue(ctx, retry.Config{Attempts: 3, Delay: 200 * time.Millisecond, Exponential: true, Jitter: 50 * time.Millisecond}, func(_ int) (httpjson.RawResponse, error) {
-			r, e := httpjson.DoRaw(ctx, s.client, req, 4<<20)
-			if e != nil {
-				return r, errors.New("manage request failed")
+func (s *Sync) fetch(ctx context.Context, path string, source tuxbuddy.APIKeySource) ([]byte, error) {
+	raw, err := retry.DoValue(ctx, retry.Config{Attempts: 3, Delay: 200 * time.Millisecond, Exponential: true, Jitter: 50 * time.Millisecond}, func(_ int) (httpjson.RawResponse, error) {
+		key := s.key
+		if source != nil {
+			var err error
+			key, err = source.Load(ctx)
+			if err != nil {
+				return httpjson.RawResponse{}, err
 			}
-			if r.StatusCode == 429 || r.StatusCode >= 500 {
-				return r, fmt.Errorf("manage HTTP %d", r.StatusCode)
-			}
-			return r, nil
-		})
-		if err != nil {
-			return nil, err
 		}
-		var r response[T]
-		if raw.StatusCode != 200 || raw.Truncated || json.Unmarshal(raw.Body, &r) != nil || r.Code == nil || *r.Code != 0 {
-			return nil, fmt.Errorf("invalid manage response (HTTP %d)", raw.StatusCode)
+		req := httpjson.Request{URL: s.endpoint + path, Header: func(h http.Header) { h.Set("X-API-Key", key) }}
+		r, e := httpjson.DoRaw(ctx, s.client, req, inventory.MaxResponseBytes)
+		if e != nil {
+			return r, errors.New("manage request failed")
 		}
-		d := r.Data
-		if unpaged && d.Total == nil && d.List != nil && page == 1 {
-			return d.List, nil
+		if r.StatusCode == 429 || r.StatusCode >= 500 {
+			return r, fmt.Errorf("manage HTTP %d", r.StatusCode)
 		}
-		if d.Page != page || d.Size < 1 || d.Size > 100 || d.Total == nil || *d.Total < 0 || *d.Total > 100000 || d.List == nil {
-			return nil, errors.New("invalid manage pagination")
-		}
-		if page == 1 {
-			total, size = *d.Total, d.Size
-		}
-		if total != *d.Total || size != d.Size || len(d.List) != min(size, total-len(result)) {
-			return nil, errors.New("incomplete or changed manage snapshot")
-		}
-		result = append(result, d.List...)
-		if len(result) == total {
-			return result, nil
-		}
+		return r, nil
+	})
+	if err != nil {
+		return nil, err
 	}
+	if raw.StatusCode != http.StatusOK || raw.Truncated {
+		return nil, fmt.Errorf("invalid manage response (HTTP %d)", raw.StatusCode)
+	}
+	return raw.Body, nil
 }
 
 func (s *Sync) EnableInventory(source, bindings string) error {
@@ -105,36 +91,52 @@ func (s *Sync) EnableInventory(source, bindings string) error {
 	s.source = source
 	return nil
 }
-func (s *Sync) inventory(ctx context.Context) (*cmdb.Inventory, error) {
+
+// EnableProjectKeys is a startup option for one independent agents:read key per
+// project. Directory contents never select the set of authorized projects.
+func (s *Sync) EnableProjectKeys(dir string, projects []uint64) error {
+	if dir == "" || len(projects) == 0 || s.source == "" || s.endpoint == "" || s.key != "" {
+		return errors.New("invalid project sync configuration")
+	}
+	s.projects = slices.Clone(projects)
+	s.keys = tuxbuddy.ProjectKeyDir(dir)
+	s.status.Enabled = true
+	return nil
+}
+
+func hostIdentity(h cmdb.Host) inventory.Identity {
+	return inventory.Identity{ID: h.ID, ProjectID: h.ProjectID, ClusterID: h.ClusterID}
+}
+
+func (s *Sync) snapshot(ctx context.Context) ([]cmdb.Host, *cmdb.Inventory, error) {
 	if s.source == "" {
-		return nil, nil
+		hosts, err := (inventory.Agents[cmdb.Host]{Fetch: s.fetcher(nil), Identify: hostIdentity}).All(ctx, inventory.Query{})
+		return hosts, nil, err
+	}
+	var scopes []inventory.Scope
+	if s.keys == nil {
+		scopes = []inventory.Scope{{Fetch: s.fetcher(nil)}}
+	} else {
+		for _, id := range s.projects {
+			source, err := s.keys(ctx, int64(id))
+			if err != nil {
+				return nil, nil, err
+			}
+			scopes = append(scopes, inventory.Scope{ProjectID: id, Fetch: s.fetcher(source)})
+		}
+	}
+	snap, err := inventory.Collect(ctx, scopes, hostIdentity)
+	if err != nil {
+		return nil, nil, err
 	}
 	inv := &cmdb.Inventory{Source: s.source, Approved: s.approved, Projects: map[uint64]string{}, Environments: map[uint64]cmdb.Environment{}}
-	type project struct {
-		ID   uint64 `json:"id"`
-		Name string `json:"name"`
-	}
-	ps, err := fetch[project](ctx, s, "projects", false)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range ps {
-		if p.ID == 0 || p.Name == "" || inv.Projects[p.ID] != "" {
-			return nil, errors.New("invalid Manage project")
-		}
+	for _, p := range snap.Projects {
 		inv.Projects[p.ID] = p.Name
-		rows, e := fetch[cmdb.Environment](ctx, s, fmt.Sprintf("projects/%d/clusters", p.ID), true)
-		if e != nil {
-			return nil, e
-		}
-		for _, row := range rows {
-			if row.ProjectID != p.ID || row.ID == 0 || inv.Environments[row.ID].ID != 0 {
-				return nil, errors.New("invalid Manage environment")
-			}
-			inv.Environments[row.ID] = row
-		}
 	}
-	return inv, nil
+	for _, row := range snap.Clusters {
+		inv.Environments[row.ID] = cmdb.Environment(row)
+	}
+	return snap.Agents, inv, nil
 }
 
 func (s *Sync) Run(ctx context.Context, actor string) (Status, error) {
@@ -151,11 +153,7 @@ func (s *Sync) Run(ctx context.Context, actor string) (Status, error) {
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	hosts, err := fetch[cmdb.Host](ctx, s, "agents", false)
-	var inv *cmdb.Inventory
-	if err == nil {
-		inv, err = s.inventory(ctx)
-	}
+	hosts, inv, err := s.snapshot(ctx)
 	var next Status
 	next.Enabled = true
 	if err == nil {

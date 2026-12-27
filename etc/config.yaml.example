@@ -32,6 +32,10 @@ manage_console_origin: ""
 manage_source: ""
 manage_url: ""
 manage_api_key: ""
+# Multiple projects: set manage_source, list the IDs, mount one agents:read
+# key per numeric file and leave manage_api_key empty.
+manage_projects: ""  # e.g. "7,8"
+manage_project_key_dir: ""  # e.g. "/run/secrets/manage"
 manage_bindings: ""
 
 # With a compatible Manage backend, select manage for department permissions.

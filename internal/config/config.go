@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -36,14 +37,17 @@ type Config struct {
 	// standard overlay path also works.
 	AllowedSubjects []string `yaml:"oidc_allowed_subjects" env:"ARK_OIDC_ALLOWED_SUBJECTS"`
 
-	ManageConsoleOrigin string `yaml:"manage_console_origin" env:"ARK_MANAGE_CONSOLE_ORIGIN"`
-	ManageSource        string `yaml:"manage_source" env:"ARK_MANAGE_SOURCE"`
-	Endpoint            string `yaml:"manage_url" env:"ARK_MANAGE_URL"`
-	APIKey              string `yaml:"manage_api_key" env:"ARK_MANAGE_API_KEY"`
-	AccessToken         string `yaml:"access_token" env:"ARK_ACCESS_TOKEN"`
-	ContextToken        string `yaml:"context_token" env:"ARK_CONTEXT_TOKEN"`
-	ContextProjects     string `yaml:"context_projects" env:"ARK_CONTEXT_PROJECTS"`
-	Bindings            string `yaml:"manage_bindings" env:"ARK_MANAGE_BINDINGS"`
+	ManageConsoleOrigin string   `yaml:"manage_console_origin" env:"ARK_MANAGE_CONSOLE_ORIGIN"`
+	ManageSource        string   `yaml:"manage_source" env:"ARK_MANAGE_SOURCE"`
+	Endpoint            string   `yaml:"manage_url" env:"ARK_MANAGE_URL"`
+	APIKey              string   `yaml:"manage_api_key" env:"ARK_MANAGE_API_KEY"`
+	ProjectKeyDir       string   `yaml:"manage_project_key_dir" env:"ARK_MANAGE_PROJECT_KEY_DIR"`
+	ManageProjects      string   `yaml:"manage_projects" env:"ARK_MANAGE_PROJECTS"`
+	SyncProjects        []uint64 `yaml:"-"`
+	AccessToken         string   `yaml:"access_token" env:"ARK_ACCESS_TOKEN"`
+	ContextToken        string   `yaml:"context_token" env:"ARK_CONTEXT_TOKEN"`
+	ContextProjects     string   `yaml:"context_projects" env:"ARK_CONTEXT_PROJECTS"`
+	Bindings            string   `yaml:"manage_bindings" env:"ARK_MANAGE_BINDINGS"`
 
 	Authorization string `yaml:"authorization" env:"ARK_AUTHORIZATION"`
 	// Interval is parsed by the yaml struct tag pass; ARK_SYNC_INTERVAL is read
@@ -155,7 +159,21 @@ func LoadWithOptions(demo bool, opts LoadOptions) (Config, error) {
 		return c, errors.New("set ARK_MANAGE_SOURCE, ARK_CONTEXT_PROJECTS and a dedicated ARK_CONTEXT_TOKEN (32+ bytes)")
 	}
 	c.Endpoint = strings.TrimRight(c.Endpoint, "/")
-	if c.Endpoint != "" || c.APIKey != "" {
+	if c.ManageProjects != "" || c.ProjectKeyDir != "" {
+		if !validURL(c.Endpoint, false) || c.APIKey != "" || c.ManageSource == "" || !filepath.IsAbs(c.ProjectKeyDir) || filepath.Dir(filepath.Clean(c.ProjectKeyDir)) == filepath.Clean(c.ProjectKeyDir) {
+			return c, errors.New("project sync requires Manage URL, source, absolute ARK_MANAGE_PROJECT_KEY_DIR and no global key")
+		}
+		seen := make(map[uint64]bool)
+		for _, raw := range strings.Split(c.ManageProjects, ",") {
+			v := strings.TrimSpace(raw)
+			id, e := strconv.ParseUint(v, 10, 63)
+			if e != nil || id == 0 || seen[id] || v != strconv.FormatUint(id, 10) || len(c.SyncProjects) >= 128 {
+				return c, errors.New("ARK_MANAGE_PROJECTS requires 1..128 unique positive IDs")
+			}
+			seen[id] = true
+			c.SyncProjects = append(c.SyncProjects, id)
+		}
+	} else if c.Endpoint != "" || c.APIKey != "" {
 		if !validURL(c.Endpoint, false) || c.APIKey == "" {
 			return c, errors.New("set both ARK_MANAGE_URL and ARK_MANAGE_API_KEY")
 		}
