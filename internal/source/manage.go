@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/oekit/concurrency/retry"
@@ -34,17 +33,34 @@ type Sync struct {
 	source        string
 	approved      map[string]string
 	client        *http.Client
-	mu            sync.Mutex
-	status        Status
+	enabled       bool
 }
 
 func New(s *cmdb.Store, endpoint, key string) *Sync {
-	return &Sync{store: s, endpoint: endpoint, key: key, status: Status{Enabled: endpoint != "" && key != ""}, client: &http.Client{
+	return &Sync{store: s, endpoint: endpoint, key: key, enabled: endpoint != "" && key != "", client: &http.Client{
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
-func (s *Sync) Status() Status { s.mu.Lock(); defer s.mu.Unlock(); return s.status }
+
+const failureMessage = "同步失败，原有数据已保留。请检查连接、只读密钥和清单完整性"
+
+func (s *Sync) Enabled() bool { return s.enabled }
+
+func (s *Sync) Status(ctx context.Context) (Status, error) {
+	if !s.enabled {
+		return Status{}, nil
+	}
+	v, err := s.store.SyncResult(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	result := Status{Stats: v.Stats, Enabled: true, Running: v.Running, FinishedAt: v.FinishedAt}
+	if v.Failed {
+		result.Error = failureMessage
+	}
+	return result, nil
+}
 
 // fetch keeps Ark's retry budget, credentials and redirect policy at the edge.
 func (s *Sync) fetcher(key tuxbuddy.APIKeySource) inventory.Fetch {
@@ -100,7 +116,7 @@ func (s *Sync) EnableProjectKeys(dir string, projects []uint64) error {
 	}
 	s.projects = slices.Clone(projects)
 	s.keys = tuxbuddy.ProjectKeyDir(dir)
-	s.status.Enabled = true
+	s.enabled = true
 	return nil
 }
 
@@ -140,43 +156,51 @@ func (s *Sync) snapshot(ctx context.Context) ([]cmdb.Host, *cmdb.Inventory, erro
 }
 
 func (s *Sync) Run(ctx context.Context, actor string) (Status, error) {
-	s.mu.Lock()
-	if !s.status.Enabled {
-		s.mu.Unlock()
+	return s.run(ctx, actor, 0)
+}
+
+func (s *Sync) run(ctx context.Context, actor string, period time.Duration) (Status, error) {
+	if !s.enabled {
 		return Status{}, cmdb.Conflict("sync_disabled", "尚未配置 Manage 数据源")
 	}
-	if s.status.Running {
-		s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, cmdb.SyncTimeout)
+	defer cancel()
+	lease, err := s.store.ClaimSync(ctx, period)
+	if err != nil {
+		return Status{}, err
+	}
+	if lease == nil {
+		if period > 0 {
+			return Status{}, nil
+		}
 		return Status{}, cmdb.Conflict("sync_running", "正在同步，请稍后查看")
 	}
-	s.status.Running = true
-	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
 	hosts, inv, err := s.snapshot(ctx)
-	var next Status
-	next.Enabled = true
+	next := Status{Enabled: true}
 	if err == nil {
-		next.Stats, err = s.store.ImportInventory(ctx, hosts, actor, inv)
-	}
-	if err != nil {
-		logx.Warn("host sync failed", "error", err)
-		next.Error = "同步失败，原有数据已保留。请检查连接、只读密钥和清单完整性"
-		err = &cmdb.Problem{Status: 502, Code: "sync_source_unreachable", Message: next.Error}
-	} else {
-		logx.Info("host sync complete", "total", len(hosts), "created", next.Created, "updated", next.Updated, "unchanged", next.Unchanged, "skipped", next.Skipped)
+		next.Stats, err = lease.Import(ctx, hosts, actor, inv)
 	}
 	now := time.Now().UTC()
 	next.FinishedAt = &now
-	s.mu.Lock()
-	s.status = next
-	s.mu.Unlock()
-	return next, err
+	if err != nil {
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer stop()
+		if releaseErr := lease.Fail(cleanup); releaseErr != nil {
+			logx.Warn("sync result unavailable", "error", releaseErr)
+		}
+		next.Error = failureMessage
+		return next, &cmdb.Problem{Status: 502, Code: "sync_source_unreachable", Message: next.Error}
+	}
+	logx.Info("host sync complete", "total", len(hosts), "created", next.Created, "updated", next.Updated, "unchanged", next.Unchanged, "skipped", next.Skipped)
+	return next, nil
 }
+
 func (s *Sync) Loop(ctx context.Context, interval time.Duration) {
 	for ctx.Err() == nil {
-		_, _ = s.Run(ctx, "manage-service")
-		if retry.Wait(ctx, interval) != nil {
+		if _, err := s.run(ctx, "manage-service", interval); err != nil && ctx.Err() == nil {
+			logx.Warn("host sync failed", "error", err)
+		}
+		if retry.Wait(ctx, min(interval, 15*time.Second)) != nil {
 			return
 		}
 	}

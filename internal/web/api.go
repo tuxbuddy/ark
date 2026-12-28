@@ -11,6 +11,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
@@ -47,6 +48,15 @@ func New(cfg config.Config, store *cmdb.Store, syncer *source.Sync, auth *identi
 		h.GET(url, func(_ context.Context, c *app.RequestContext) { c.Data(200, mime+"; charset=utf-8", b) })
 	}
 	h.GET("/healthz", func(_ context.Context, c *app.RequestContext) { c.String(200, "ok") })
+	h.GET("/readyz", func(ctx context.Context, c *app.RequestContext) {
+		check, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if store.Ready(check) != nil {
+			c.String(503, "not ready")
+			return
+		}
+		c.String(200, "ok")
+	})
 	h.GET("/api/v1/openapi.json", func(_ context.Context, c *app.RequestContext) { c.Data(200, "application/json", docs.OpenAPI) })
 	if cfg.ContextToken != "" && !cfg.Demo {
 		allowed := map[string]bool{}
@@ -213,8 +223,8 @@ func (a api) changes(ctx context.Context, c *app.RequestContext, _ uint) (any, e
 func (a api) run(ctx context.Context, c *app.RequestContext, _ uint) (any, error) {
 	return a.syncer.Run(ctx, c.GetString("actor"))
 }
-func (a api) status(context.Context, *app.RequestContext, uint) (any, error) {
-	return a.syncer.Status(), nil
+func (a api) status(ctx context.Context, _ *app.RequestContext, _ uint) (any, error) {
+	return a.syncer.Status(ctx)
 }
 func (a api) batches(ctx context.Context, c *app.RequestContext, _ uint) (any, error) {
 	p, n, e := page(c)

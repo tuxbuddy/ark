@@ -120,13 +120,50 @@ func Open(driver, dsn string) (*gorm.DB, error) {
 	return db, err
 }
 
+func models() []any {
+	return []any{&CIType{}, &CI{}, &Relation{}, &Change{}, &HostBinding{}, &Snapshot{}, &SyncBatch{}, &BatchRelation{}, &syncControl{}}
+}
+
+func Migrate(db *gorm.DB) error {
+	if err := db.AutoMigrate(models()...); err != nil {
+		return err
+	}
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&syncControl{ID: 1}).Error; err != nil {
+		return err
+	}
+	for _, t := range seedTypes() {
+		if err := db.Where("code = ?", t.Code).FirstOrCreate(&t).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func seedTypes() []CIType {
+	return []CIType{{Code: "host", Name: "主机", AutoSync: true}, {Code: "cluster", Name: "集群"}, {Code: "app", Name: "应用"}, {Code: "owner", Name: "负责人"}}
+}
+
 func New(db *gorm.DB) (*Store, error) {
-	if err := db.AutoMigrate(&CIType{}, &CI{}, &Relation{}, &Change{}, &HostBinding{}, &Snapshot{}, &SyncBatch{}, &BatchRelation{}); err != nil {
+	if err := Migrate(db); err != nil {
 		return nil, err
 	}
+	return Prepared(db)
+}
+
+// Prepared checks all mapped columns before serving. It must not issue DDL,
+// initialize a missing database or overwrite the last synchronization result.
+func Prepared(db *gorm.DB) (*Store, error) {
+	for _, model := range models() {
+		if err := db.Session(&gorm.Session{QueryFields: true}).Limit(0).Find(model).Error; err != nil {
+			return nil, err
+		}
+	}
 	s := &Store{db: db, types: map[string]CIType{}, codes: map[uint]string{}}
-	for _, t := range []CIType{{Code: "host", Name: "主机", AutoSync: true}, {Code: "cluster", Name: "集群"}, {Code: "app", Name: "应用"}, {Code: "owner", Name: "负责人"}} {
-		if err := db.Where("code = ?", t.Code).FirstOrCreate(&t).Error; err != nil {
+	if err := s.Ready(db.Statement.Context); err != nil {
+		return nil, err
+	}
+	for _, t := range seedTypes() {
+		if err := db.Where("code = ?", t.Code).First(&t).Error; err != nil {
 			return nil, err
 		}
 		s.types[t.Code] = t

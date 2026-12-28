@@ -89,3 +89,39 @@ func TestContextServiceBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestReadinessAndLiveness(t *testing.T) {
+	cfg := config.Config{Demo: true, Addr: "127.0.0.1:18086"}
+	db, err := cmdb.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := db.DB()
+	defer pool.Close()
+	store, err := cmdb.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := identity.New(t.Context(), db, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(cfg, store, source.New(store, "", ""), auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(path string, code int, body string) {
+		t.Helper()
+		r := ut.PerformRequest(h.Engine, "GET", path, nil)
+		if r.Code != code || r.Body.String() != body {
+			t.Fatal(path, r.Code, r.Body.String())
+		}
+	}
+	check("/readyz", 200, "ok")
+	check("/healthz", 200, "ok")
+	if err = pool.Close(); err != nil {
+		t.Fatal(err)
+	}
+	check("/readyz", 503, "not ready")
+	check("/healthz", 200, "ok")
+}

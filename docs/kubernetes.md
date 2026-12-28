@@ -2,12 +2,47 @@
 
 Ark 由 [tuxbuddy/ark](https://github.com/tuxbuddy/ark) 独立构建与发布。使用本仓的镜像和专用存储，单独登记 Zeus 客户端。接入 Manage 时使用只读服务账号。
 
-[清单模板](../deploy/kubernetes.yaml) 适用于单副本 SQLite。固定使用 Recreate 更新，数据保留在独立的 ark-data PVC。删除命名空间或 PVC 可能删除本地卷。升级前备份 SQLite，回滚时保留卷并使用上一版镜像摘要。
+[清单模板](../deploy/kubernetes.yaml) 适用于单副本 SQLite：固定使用 Recreate 更新，数据保留在独立的 ark-data PVC。删除命名空间或 PVC 可能删除本地卷。升级前备份 SQLite，回滚时保留卷并使用上一版镜像摘要。需要多副本滚动更新时使用 MySQL，见 [MySQL 与多副本滚动更新](#mysql-与多副本滚动更新)。
 
 1. 创建独立的 ark 命名空间。准备镜像拉取 Secret regcred、证书 Secret ark-tls、客户端 Secret ark-oidc（ARK_OIDC_CLIENT_SECRET）和 Manage 只读服务账号 Secret ark-manage（ARK_MANAGE_API_KEY）。密钥由运行环境提供。
 2. 在 Zeus 登记客户端和两个精确回调，含 HTTPS 端口，参考 [README](../README.md)。只有 Zeus 可投递并信任目标 HTTPS 证书时才登记后端登出通知。未登记时，Ark 中退出会清本地会话并前往 Zeus，其他应用发起的登出不会主动吊销 Ark 会话。
 3. 替换清单中的镜像、入口、issuer 和服务名。按目标集群架构构建镜像并固定摘要。确认 Ingress 入口与 ARK_ORIGIN 完全一致。
 4. 先执行 kubectl apply --dry-run=server，再应用清单。检查 Pod 就绪、日志中的 host sync complete 数量、未登录请求返回 401 和登录回调。日志只记录统计，凭据不应出现在终端输出或清单中。
+
+## MySQL 与多副本滚动更新
+
+单副本 SQLite 在升级时使用 Recreate，旧 Pod 停止到新 Pod 就绪之间没有可用副本。要避免升级中断，改用 MySQL 保存台账、会话和同步状态，并运行多个副本。
+
+1. 准备只供 Ark 使用的 MySQL 8.0+ 和独立库 `ark`，数据库字符集 `utf8mb4`、排序规则 `utf8mb4_0900_bin`，与 SQLite 一样按字节比较。应用账号只授予该库的 SELECT、INSERT、UPDATE、DELETE，另建迁移账号用于建表、改表和建索引。两个账号的 DSN 需带 `parseTime=true&loc=UTC`，分别存入 Secret `ark-mysql` 的 `dsn` 与 `migrate-dsn`。MySQL 实例自身升级时仍需短暂停写。
+2. 上线或升级表结构前运行一次 `ark -schema=migrate`，设置 `ARK_DB_DRIVER=mysql` 和迁移账号的 `ARK_DB_DSN`，可用一次性 Pod 或 Job。该模式只迁移表结构后退出，不加载 OIDC 等应用配置，也不启动同步。表结构变更完成后再滚动应用副本。
+3. 应用副本设置 `ARK_DB_DRIVER=mysql`、来自 Secret 的 `ARK_DB_DSN`，并用参数 `-schema=prepared` 启动。它只核对映射所需的列存在，不执行 DDL；缺表或列不一致时启动失败。清单改为 `replicas: 2`、`strategy.type: RollingUpdate`（`maxSurge: 1`、`maxUnavailable: 0`），就绪探针用 `/readyz`（校验数据库可用），增加跨节点 `topologySpreadConstraints`（`whenUnsatisfiable: DoNotSchedule`）和 `PodDisruptionBudget`（`minAvailable: 1`），并移除 `ark-data` 卷挂载。新副本通过就绪检查后才停止旧副本，滚动期间至少有一个就绪端点；会话保存在数据库，两个副本通用。
+4. 定时同步由数据库中的 `sync_control` 行协调，同一时刻只有一个副本执行，其他副本不会重复写入；执行中的手动触发返回 `sync_running`。同步统计、失败状态和下次计划时间由副本共享，重启后保留。
+5. 从 SQLite 切换时先停写（缩容到 0），备份并保留 `ark-data`，把 `ark.db` 导入已迁移的 MySQL，逐表核对资产、关系、审计、会话、退出记录和同步批次后再用新清单启动。Ark 不内置 SQLite 到 MySQL 的搬运工具，导入脚本与核对结果由操作方保留。
+
+应用副本的关键字段：
+
+```yaml
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  template:
+    spec:
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule,
+           labelSelector: {matchLabels: {app: ark}}}
+      containers:
+        - name: ark
+          args: ["-schema=prepared"]
+          env:
+            - {name: ARK_DB_DRIVER, value: mysql}
+            - name: ARK_DB_DSN
+              valueFrom:
+                secretKeyRef: {name: ark-mysql, key: dsn}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+```
 
 ## 兼容旧版 Zeus 入口
 
