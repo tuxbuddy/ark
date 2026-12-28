@@ -105,7 +105,8 @@ func (a *Auth) renderLogoutForm(c *app.RequestContext, action string, values url
 	c.Header("Referrer-Policy", "no-referrer")
 	c.Header("X-Frame-Options", "DENY")
 	if u, err := url.Parse(action); err == nil && u.Scheme != "" && u.Host != "" {
-		c.Header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; form-action "+u.Scheme+"://"+u.Host+"; base-uri 'none'")
+		// Chromium also checks the issuer's redirect back to Ark against form-action.
+		c.Header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; form-action 'self' "+u.Scheme+"://"+u.Host+"; base-uri 'none'")
 	}
 	c.Data(consts.StatusOK, "text/html; charset=utf-8", buf.Bytes())
 }
