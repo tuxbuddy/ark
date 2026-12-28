@@ -1,6 +1,6 @@
 # 跨部门归属与同步撤回回归
 
-本次验收对应 [Ark #5 的 A08](https://github.com/tuxbuddy/ark/issues/5) 和 [公共接口评审](https://github.com/tuxbuddy/TuxBuddy/issues/38)。范围限于隔离环境中的身份、归属和失效处理。质量指标统计留在 B07。
+本次验收对应 [Ark #5 的 A08](https://github.com/tuxbuddy/ark/issues/5) 和 [公共接口评审](https://github.com/tuxbuddy/TuxBuddy/issues/38)。范围限于隔离环境中的身份、归属和失效处理。质量指标统计见 [B07 的真值与复跑](b07-ownership-quality.md)。
 
 ## 版本与样本
 
