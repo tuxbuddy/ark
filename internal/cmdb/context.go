@@ -164,10 +164,20 @@ func (s *Store) Contexts(ctx context.Context, req ContextRequest, fresh time.Dur
 				keys = append(keys, k)
 			}
 			var changes []Change
-			if err = tx.Select("field", "created_at").Where("ci_id=? AND created_at >= ? AND field IN ?", b.CIID, b.Since, keys).Order("id DESC").Limit(3).Find(&changes).Error; err != nil {
+			// A project stamp alone is insufficient after a round trip. The
+			// last transfer is a strict boundary even for equal timestamps.
+			// SQLite can store offsets in text, so compare instants in Go.
+			lastMove := tx.Model(&Change{}).Select("COALESCE(MAX(id), 0)").
+				Where("ci_id = ? AND field = ?", b.CIID, "attributes.manage_project_id")
+			if err = tx.Select("field", "created_at").
+				Where("ci_id = ? AND scope = ? AND id > (?) AND field IN ?", b.CIID, req.Project, lastMove, keys).
+				Order("id DESC").Limit(3).Find(&changes).Error; err != nil {
 				return err
 			}
 			for _, c := range changes {
+				if c.CreatedAt.Before(b.Since) {
+					continue
+				}
 				out[0].Recent = append(out[0].Recent, Activity{c.CreatedAt, fields[c.Field]})
 			}
 		}
