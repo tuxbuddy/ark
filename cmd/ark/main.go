@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -20,13 +21,25 @@ import (
 func main() {
 	demo := flag.Bool("demo", false, "local demo, sample data in memory only")
 	configPath := flag.String("config", "", "YAML config file (default: etc/config.yaml or etc/config-${ARK_ENV:-local}.yaml; ARK_* env overrides YAML)")
+	schema := flag.String("schema", "auto", "auto, migrate (MySQL, then exit), or prepared (no schema changes)")
 	flag.Parse()
-	if err := run(*demo, *configPath); err != nil {
+	if err := run(*demo, *configPath, *schema); err != nil {
 		logx.Error("ark startup failed", "error", err)
 		os.Exit(1)
 	}
 }
-func run(demo bool, configPath string) error {
+func run(demo bool, configPath, schema string) error {
+	if schema == "migrate" && !demo && configPath == "" {
+		return migrateMySQL()
+	}
+	if schema != "auto" && (schema != "prepared" || demo) {
+		return errors.New("invalid schema mode or incompatible demo/config options")
+	}
+	openStore, openAuth := cmdb.New, identity.New
+	if schema == "prepared" {
+		openStore, openAuth = cmdb.Prepared, identity.Prepared
+	}
+
 	cfg, err := config.LoadWithOptions(demo, config.LoadOptions{Path: configPath})
 	if err != nil {
 		return err
@@ -50,11 +63,11 @@ func run(demo bool, configPath string) error {
 			return err
 		}
 		app.AddResource("database", func(context.Context) error { return pool.Close() })
-		store, err := cmdb.New(db)
+		store, err := openStore(db)
 		if err != nil {
 			return err
 		}
-		auth, err := identity.New(app.Context(), db, cfg)
+		auth, err := openAuth(app.Context(), db, cfg)
 		if err != nil {
 			return err
 		}
@@ -78,7 +91,7 @@ func run(demo bool, configPath string) error {
 		if err != nil {
 			return err
 		}
-		if syncer.Status().Enabled {
+		if syncer.Enabled() {
 			app.GoBackground("sync", func(ctx context.Context) { syncer.Loop(ctx, cfg.Interval) })
 		}
 		oehertz.RunServer(app, "ark", h, oehertz.WithOnReady(func(ctx context.Context) { app.Ready() }))

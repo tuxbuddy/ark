@@ -53,7 +53,9 @@ func TestManage(t *testing.T) {
 		t.Fatal(result, err)
 	}
 	fail.Store(true)
-	if _, err = syncer.Run(ctx, "actor"); err == nil || syncer.Status().Error == "" {
+	_, err = syncer.Run(ctx, "actor")
+	failed, statusErr := syncer.Status(ctx)
+	if err == nil || statusErr != nil || failed.Error == "" {
 		t.Fatal("accepted incomplete sync")
 	}
 	p, err := s.List(ctx, cmdb.Filter{Type: "host"}, 1, 5)

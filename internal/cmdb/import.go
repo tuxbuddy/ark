@@ -70,6 +70,10 @@ func (s *Store) Import(ctx context.Context, hosts []Host, actor string) (Stats, 
 	return s.ImportInventory(ctx, hosts, actor, nil)
 }
 func (s *Store) ImportInventory(ctx context.Context, hosts []Host, actor string, inv *Inventory) (Stats, error) {
+	return s.importInventory(ctx, hosts, actor, inv, nil)
+}
+
+func (s *Store) importInventory(ctx context.Context, hosts []Host, actor string, inv *Inventory, lease *SyncLease) (Stats, error) {
 	var stats Stats
 	if department(ctx) != nil {
 		return stats, ErrForbidden
@@ -121,7 +125,12 @@ func (s *Store) ImportInventory(ctx context.Context, hosts []Host, actor string,
 					return err
 				}
 			}
-			return tx.Save(&Snapshot{ID: 1, Source: inv.Source, At: now}).Error
+			if err := tx.Save(&Snapshot{ID: 1, Source: inv.Source, At: now}).Error; err != nil {
+				return err
+			}
+		}
+		if lease != nil {
+			return lease.finish(tx, stats, false)
 		}
 		return nil
 	})

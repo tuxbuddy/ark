@@ -36,7 +36,7 @@ cp etc/config.yaml.example etc/config.yaml
 
 K3s 环境参考 [Kubernetes 部署说明](docs/kubernetes.md)。以下为单机部署流程。
 
-按单实例部署。与 Manage 组合使用时启用 `ARK_AUTHORIZATION=manage`。同一个 Zeus 账号先登录 Manage，由管理员分配部门。部门成员可查阅，部门管理员可维护本部门资产和关系，超级管理员可切换全库执行同步和批次撤回。Ark 每次请求均向 Manage 核对身份、部门和当前资源归属。
+SQLite 只支持单实例部署。需要多副本或滚动升级时改用 MySQL，步骤见 [MySQL 与多副本滚动更新](docs/kubernetes.md#mysql-与多副本滚动更新)。与 Manage 组合使用时启用 `ARK_AUTHORIZATION=manage`。同一个 Zeus 账号先登录 Manage，由管理员分配部门。部门成员可查阅，部门管理员可维护本部门资产和关系，超级管理员可切换全库执行同步和批次撤回。Ark 每次请求均向 Manage 核对身份、部门和当前资源归属。
 
 独立部署时默认仍允许通过准入的用户读写全库。请限制 Zeus 客户端准入，必要时设置 `ARK_OIDC_ALLOWED_SUBJECTS`。采集账号只决定同步范围。配置与迁移步骤见[准入与控制台入口](docs/kubernetes.md#准入与控制台入口)。
 
@@ -59,11 +59,11 @@ docker compose -f deploy/compose.yaml --env-file .env config -q
 docker compose -f deploy/compose.yaml --env-file .env up -d
 ```
 
-镜像默认使用本机 CPU 架构，可用 `make image ARCH=amd64` 交叉构建 Linux amd64 镜像，或在目标架构机器上 `docker build -t ark:0.3.0 .`。若本机仍在运行演示，先停止演示释放端口。默认 SQLite 使用 `ark-data` 卷中的 `/app/data/ark.db`。MySQL 请指定独立空库和带 `parseTime=true` 的 DSN，使用 UTF-8，允许 Ark 创建表和索引。首次启动将自动迁移并注册四种模型。升级前备份数据库。
+镜像默认使用本机 CPU 架构，可用 `make image ARCH=amd64` 交叉构建 Linux amd64 镜像，或在目标架构机器上 `docker build -t ark:0.3.0 .`。若本机仍在运行演示，先停止演示释放端口。默认 SQLite 使用 `ark-data` 卷中的 `/app/data/ark.db`。MySQL 请指定独立数据库（`utf8mb4` 字符集，二进制排序如 `utf8mb4_0900_bin`）和带 `parseTime=true&loc=UTC` 的 DSN。`-schema=auto`（默认）在启动时自动迁移表结构并注册四种模型；`-schema=migrate` 只在 `ARK_DB_DRIVER=mysql` 时创建或升级表结构后退出，可交给单独的迁移步骤；`-schema=prepared` 不执行任何表结构变更，只核对所需列存在后提供服务，供多副本日常运行。升级前备份数据库。
 
 ## 数据口径
 
-- 主机来自 `GET /api/v1/agents?page=1&page_size=100`，使用 `X-API-Key`。首次启动立即拉取，默认每 5 分钟执行。单轮限时 2 分钟、清单上限 10 万条。失败可从控制台重试。最近同步摘要在内存中，重启后重置。
+- 主机来自 `GET /api/v1/agents?page=1&page_size=100`，使用 `X-API-Key`。首次启动立即拉取，默认每 5 分钟执行。单轮限时 2 分钟、清单上限 10 万条。失败可从控制台重试。同步执行权、最近摘要和下次计划时间保存在数据库的 `sync_control` 行，多个副本共享，重启后保留；同一时刻只有一个副本执行定时同步，执行中的手动触发返回 `sync_running`。
 - 仅启用基础同步时，主机用 Manage 的 `id` 识别，缺失时使用主机名和 IP 组合。来源 ID 按字符串保存，内存单位为 KiB，心跳为 Unix 秒。基础同步只保存上游集群 ID，开启部门和环境同步后按来源、部门、环境编号维护归属，业务归属在 Ark 维护。来源清单缺失不会自动删除或退役资产。更换为另一个独立的 Manage 实例前请先隔离数据库，避免 ID 重用。
 - 手工创建集群、应用、负责人。采集主机仅可改状态、备注和关系。资产可以退役。未归属指没有任何出向归属的在用主机。
 - 归属方向为子项 → 父项，允许多个父项，拒绝自环和间接环。关系增删在两端记录。详情展示最近 100 条，全局记录可分页。只更新心跳和最近采集时间不会产生配置变更。
@@ -75,7 +75,7 @@ docker compose -f deploy/compose.yaml --env-file .env up -d
 
 | 路径 | 用途 |
 | --- | --- |
-| GET /healthz、GET /api/v1/openapi.json | 公开的存活探针和业务契约 |
+| GET /healthz、GET /readyz、GET /api/v1/openapi.json | 公开的存活探针、数据库就绪探针和业务契约 |
 | GET /api/v1/auth/me、POST /api/v1/auth/logout | 当前身份、注销会话并返回统一退出地址 |
 | GET /api/v1/ci-types | 当前范围的类型和数量 |
 | GET /api/v1/cis?type=host&unassigned=true | 未归属主机，另支持 status、q 前缀、page、page_size |

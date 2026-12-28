@@ -64,13 +64,28 @@ type Auth struct {
 }
 
 func hash(v string) string { h := sha256.Sum256([]byte(v)); return hex.EncodeToString(h[:]) }
+func Migrate(db *gorm.DB) error {
+	return db.AutoMigrate(&session{}, &logoutEvent{})
+}
+
 func New(ctx context.Context, db *gorm.DB, cfg config.Config) (*Auth, error) {
+	if !cfg.Demo {
+		if err := Migrate(db); err != nil {
+			return nil, err
+		}
+	}
+	return Prepared(ctx, db, cfg)
+}
+
+func Prepared(ctx context.Context, db *gorm.DB, cfg config.Config) (*Auth, error) {
 	a := &Auth{db: db, cfg: cfg}
 	if cfg.Demo {
 		return a, nil
 	}
-	if err := db.AutoMigrate(&session{}, &logoutEvent{}); err != nil {
-		return nil, err
+	for _, model := range []any{&session{}, &logoutEvent{}} {
+		if err := db.Session(&gorm.Session{QueryFields: true, Context: ctx}).Limit(0).Find(model).Error; err != nil {
+			return nil, err
+		}
 	}
 	a.realm = hash(cfg.Issuer + "\x00" + cfg.ClientID)
 	if cfg.AllowedSubjects != nil {
