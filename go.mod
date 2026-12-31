@@ -9,18 +9,18 @@ require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/glebarez/sqlite v1.11.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
-	github.com/oekit/authx v0.26.2
+	github.com/oekit/authx v0.26.3
 	github.com/oekit/bootstrap v0.9.6
-	github.com/oekit/concurrency v0.55.7
-	github.com/oekit/core v0.25.5
+	github.com/oekit/concurrency v0.55.8
+	github.com/oekit/core v0.25.6
 	github.com/oekit/gormx v0.23.3
-	github.com/oekit/hertz v0.22.8
-	github.com/oekit/logx v0.20.1
-	github.com/oekit/pkg v0.94.3
+	github.com/oekit/hertz v0.22.9
+	github.com/oekit/logx v0.20.2
+	github.com/oekit/pkg v0.94.4
 	github.com/tuxbuddy/manage-service/sdk v0.2.0
 	golang.org/x/oauth2 v0.38.0
 	gopkg.in/yaml.v3 v3.0.1
-	gorm.io/driver/mysql v1.6.0
+	gorm.io/driver/mysql v1.6.1
 	gorm.io/gorm v1.31.2
 )
 
