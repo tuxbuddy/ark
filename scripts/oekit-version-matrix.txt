@@ -9,11 +9,11 @@
 #   <module> <version>                   —— go.mod require 中的 oekit/oagentkit 模块
 # 注释与空行忽略。矩阵来源：组织版本矩阵（与 manage-service / 兄弟仓 go.mod 当前采用组合对齐）。
 toolchain go1.27.5
-github.com/oekit/authx v0.24.0
-github.com/oekit/bootstrap v0.9.2
-github.com/oekit/concurrency v0.55.0
-github.com/oekit/core v0.25.0
-github.com/oekit/gormx v0.22.0
-github.com/oekit/hertz v0.22.1
-github.com/oekit/logx v0.19.0
-github.com/oekit/pkg v0.88.1
+github.com/oekit/authx v0.26.2
+github.com/oekit/bootstrap v0.9.6
+github.com/oekit/concurrency v0.55.7
+github.com/oekit/core v0.25.5
+github.com/oekit/gormx v0.23.3
+github.com/oekit/hertz v0.22.8
+github.com/oekit/logx v0.20.1
+github.com/oekit/pkg v0.94.3
