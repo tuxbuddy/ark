@@ -50,7 +50,7 @@ spec:
             # Optional operator settings. Replace sample subjects with verified Zeus sub values.
             # - {name: ARK_OIDC_ALLOWED_SUBJECTS, value: "123,456"}
             # - {name: ARK_MANAGE_CONSOLE_ORIGIN, value: "https://manage.example.org"}
-            - {name: ARK_MANAGE_URL, value: "http://manage-service.manage.svc.cluster.local:18080"}
+            - {name: ARK_MANAGE_URL, value: "http://manage-service.manage.svc.cluster.local:8080"}
             # To enable department permissions, set the same source on Manage.
             # - {name: ARK_MANAGE_SOURCE, value: "primary"}
             # - {name: ARK_AUTHORIZATION, value: "manage"}
