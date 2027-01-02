@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/oekit/bootstrap"
 	oehertz "github.com/oekit/hertz"
@@ -72,6 +73,7 @@ func run(demo bool, configPath, schema string) error {
 			return err
 		}
 		if cfg.Demo {
+			store.AllowDemoWebhooks()
 			if err = store.SeedDemo(app.Context()); err != nil {
 				return err
 			}
@@ -87,6 +89,11 @@ func run(demo bool, configPath, schema string) error {
 				return err
 			}
 		}
+		if cfg.KubernetesKeyDir != "" {
+			if err = syncer.EnableKubernetes(cfg.KubernetesKeyDir); err != nil {
+				return err
+			}
+		}
 		h, err := web.New(cfg, store, syncer, auth)
 		if err != nil {
 			return err
@@ -94,6 +101,7 @@ func run(demo bool, configPath, schema string) error {
 		if syncer.Enabled() {
 			app.GoBackground("sync", func(ctx context.Context) { syncer.Loop(ctx, cfg.Interval) })
 		}
+		app.GoBackground("subscription-outbox", func(ctx context.Context) { store.DispatchLoop(ctx, 5*time.Second) })
 		oehertz.RunServer(app, "ark", h, oehertz.WithOnReady(func(ctx context.Context) { app.Ready() }))
 		<-app.Context().Done()
 		return nil

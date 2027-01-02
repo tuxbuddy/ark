@@ -6,8 +6,28 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/ci-attribute-defs",
+    "operationId": "attrDefs"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ci-attribute-defs",
+    "operationId": "createAttrDef"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/ci-attribute-defs/:id",
+    "operationId": "deleteAttrDef"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/ci-types",
     "operationId": "types"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ci-types",
+    "operationId": "createType"
   },
   {
     "method": "GET",
@@ -38,6 +58,36 @@
     "method": "DELETE",
     "path": "/api/v1/cis/:id/relations/:rel_id",
     "operationId": "unlink"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/quality",
+    "operationId": "quality"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/relation-kinds",
+    "operationId": "relationKinds"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/relation-kinds",
+    "operationId": "createRelationKind"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/subscriptions",
+    "operationId": "subscriptions"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/subscriptions",
+    "operationId": "createSubscription"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/subscriptions/:id",
+    "operationId": "deleteSubscription"
   },
   {
     "method": "GET",

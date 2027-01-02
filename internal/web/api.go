@@ -96,10 +96,14 @@ func New(cfg config.Config, store *cmdb.Store, syncer *source.Sync, auth *identi
 	if e := json.Unmarshal(docs.Routes, &routes); e != nil {
 		return nil, e
 	}
-	api := api{store, syncer}
+	api := api{store, syncer, 2 * cfg.Interval}
 	handlers := map[string]operation{
 		"types": api.types, "list": api.list, "detail": api.detail, "create": api.create, "update": api.update, "link": api.link, "unlink": api.unlink, "changes": api.changes, "syncNow": api.run, "syncStatus": api.status,
 		"batches": api.batches, "revertBatch": api.revertBatch,
+		"attrDefs": api.attrDefs, "createAttrDef": api.createAttrDef, "deleteAttrDef": api.deleteAttrDef,
+		"relationKinds": api.relationKinds, "createRelationKind": api.createRelationKind,
+		"subscriptions": api.subscriptions, "createSubscription": api.createSubscription, "deleteSubscription": api.deleteSubscription,
+		"quality": api.quality, "createType": api.createType,
 	}
 	for _, r := range routes {
 		fn, ok := handlers[r.OperationID]
@@ -159,6 +163,7 @@ func page(c *app.RequestContext) (int, int, error) {
 type api struct {
 	store  *cmdb.Store
 	syncer *source.Sync
+	maxAge time.Duration
 }
 type operation func(context.Context, *app.RequestContext, uint) (any, error)
 
@@ -174,7 +179,8 @@ func (a api) list(ctx context.Context, c *app.RequestContext, _ uint) (any, erro
 	if e != nil {
 		return nil, cmdb.Bad("无效的未归属筛选")
 	}
-	return a.store.List(ctx, cmdb.Filter{Type: c.Query("type"), Status: c.Query("status"), Q: c.Query("q"), Unassigned: unassigned}, p, n)
+	return a.store.List(ctx, cmdb.Filter{Type: c.Query("type"), Status: c.Query("status"), Q: c.Query("q"), Unassigned: unassigned,
+		AttrKey: c.Query("attr_key"), AttrValue: c.Query("attr_value")}, p, n)
 }
 func (a api) detail(ctx context.Context, _ *app.RequestContext, id uint) (any, error) {
 	return a.store.Detail(ctx, id)
@@ -201,10 +207,10 @@ func (a api) link(ctx context.Context, c *app.RequestContext, id uint) (any, err
 	if e := body(c, &req); e != nil {
 		return nil, e
 	}
-	if req.Dst == 0 || (req.Kind != "" && req.Kind != "belongs_to") {
+	if req.Dst == 0 {
 		return nil, cmdb.Bad("请指定有效归属目标")
 	}
-	return a.store.Link(ctx, c.GetString("actor"), id, req.Dst)
+	return a.store.LinkKind(ctx, c.GetString("actor"), id, req.Dst, req.Kind)
 }
 func (a api) unlink(ctx context.Context, c *app.RequestContext, id uint) (any, error) {
 	rel, e := strconv.ParseUint(c.Param("rel_id"), 10, 63)
@@ -235,4 +241,95 @@ func (a api) batches(ctx context.Context, c *app.RequestContext, _ uint) (any, e
 }
 func (a api) revertBatch(ctx context.Context, c *app.RequestContext, id uint) (any, error) {
 	return a.store.RevertBatch(ctx, c.GetString("actor"), id)
+}
+
+// ---- 受控字段 / 关系类型 / 订阅 / 质量 ----
+
+func (a api) attrDefs(ctx context.Context, _ *app.RequestContext, _ uint) (any, error) {
+	return a.store.AttributeDefs(ctx)
+}
+
+func (a api) createAttrDef(ctx context.Context, c *app.RequestContext, _ uint) (any, error) {
+	var req struct {
+		TypeCode   string   `json:"type_code"`
+		Key        string   `json:"key"`
+		Label      string   `json:"label"`
+		ValueType  string   `json:"value_type"`
+		EnumValues []string `json:"enum_values"`
+		Required   bool     `json:"required"`
+		Searchable bool     `json:"searchable"`
+		FieldGroup string   `json:"field_group"`
+	}
+	if e := body(c, &req); e != nil {
+		return nil, e
+	}
+	return a.store.CreateAttributeDef(ctx, cmdb.CIAttributeDef{TypeCode: req.TypeCode, Key: req.Key, Label: req.Label,
+		ValueType: req.ValueType, EnumValues: req.EnumValues, Required: req.Required, Searchable: req.Searchable, FieldGroup: req.FieldGroup})
+}
+
+func (a api) relationKinds(ctx context.Context, _ *app.RequestContext, _ uint) (any, error) {
+	return a.store.RelationKinds(ctx)
+}
+
+func (a api) createRelationKind(ctx context.Context, c *app.RequestContext, _ uint) (any, error) {
+	var req struct {
+		Code       string `json:"code"`
+		Name       string `json:"name"`
+		SrcType    string `json:"src_type"`
+		DstType    string `json:"dst_type"`
+		MaxParents int    `json:"max_parents"`
+	}
+	if e := body(c, &req); e != nil {
+		return nil, e
+	}
+	return a.store.CreateRelationKind(ctx, cmdb.RelationKind{Code: req.Code, Name: req.Name, SrcType: req.SrcType,
+		DstType: req.DstType, MaxParents: req.MaxParents})
+}
+
+func (a api) subscriptions(ctx context.Context, _ *app.RequestContext, _ uint) (any, error) {
+	return a.store.Subscriptions(ctx)
+}
+
+func (a api) createSubscription(ctx context.Context, c *app.RequestContext, _ uint) (any, error) {
+	var req struct {
+		Name       string `json:"name"`
+		EventTypes string `json:"event_types"`
+		TypeFilter string `json:"type_filter"`
+		URL        string `json:"url"`
+		Secret     string `json:"secret"`
+	}
+	if e := body(c, &req); e != nil {
+		return nil, e
+	}
+	return a.store.CreateSubscription(ctx, cmdb.CISubscription{Name: req.Name, EventTypes: req.EventTypes,
+		TypeFilter: req.TypeFilter, URL: req.URL, Secret: req.Secret})
+}
+
+func (a api) deleteSubscription(ctx context.Context, _ *app.RequestContext, id uint) (any, error) {
+	if e := a.store.DeleteSubscription(ctx, id); e != nil {
+		return nil, e
+	}
+	return map[string]any{"deleted": true}, nil
+}
+
+func (a api) quality(ctx context.Context, _ *app.RequestContext, _ uint) (any, error) {
+	return a.store.QualitySince(ctx, a.maxAge)
+}
+
+func (a api) createType(ctx context.Context, c *app.RequestContext, _ uint) (any, error) {
+	var req struct {
+		Code string `json:"code"`
+		Name string `json:"name"`
+	}
+	if e := body(c, &req); e != nil {
+		return nil, e
+	}
+	return a.store.CreateCIType(ctx, req.Code, req.Name)
+}
+
+func (a api) deleteAttrDef(ctx context.Context, _ *app.RequestContext, id uint) (any, error) {
+	if e := a.store.DeleteAttributeDef(ctx, id); e != nil {
+		return nil, e
+	}
+	return map[string]any{"deleted": true}, nil
 }

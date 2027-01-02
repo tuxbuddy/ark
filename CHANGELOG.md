@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- 新增模型与字段管理、按值筛选、关系类型、数据质量统计、拓扑过滤与导出。
+- 支持按模型和事件订阅 HTTPS 变更通知，包含事务发件箱、租约重试和去重标识。
+- 可按项目只读导入 Kubernetes 节点和 Pod，按主机授权核对可见性，支持托管关系撤回。
+- 多副本部署先执行 MySQL 迁移。升级步骤与兼容性见 [模型与订阅](docs/models.md)。
+
 ## 0.4.0
 
 - OIDC：标准 RP-Initiated Logout（POST + id_token_hint）、UserInfo sub 核对；统一退出表单可回到 Ark 本站；复用 Manage 部门权限并联动 Zeus 同浏览器退出；可选 Zeus subject 准入；Manage 控制台入口。

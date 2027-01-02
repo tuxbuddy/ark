@@ -149,3 +149,44 @@ func TestAllProjectsOrNoImport(t *testing.T) {
 		t.Fatal(stats, err)
 	}
 }
+
+func TestKubernetesKeyAndSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	kubeKey := "msk_" + strings.Repeat("z", 43)
+	if err := os.WriteFile(filepath.Join(dir, "5"), []byte(kubeKey), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var broken atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/projects/5/k8s-inventory" || r.Header.Get("X-API-Key") != kubeKey {
+			t.Error("request used wrong endpoint or key")
+		}
+		if broken.Load() {
+			fmt.Fprint(w, `{"code":0,"data":{"project_id":5,"total":1,"items":[]}}`)
+			return
+		}
+		fmt.Fprint(w, `{"code":0,"data":{"project_id":5,"total":1,"items":[{"kind":"k8s_node","project_id":5,"agent_id":2,"uid":"node"}]}}`)
+	}))
+	defer srv.Close()
+	s := New(nil, srv.URL, "")
+	if s.EnableKubernetes(dir) == nil {
+		t.Fatal("enabled without project keys")
+	}
+	if err := s.EnableInventory("test", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnableProjectKeys(t.TempDir(), []uint64{5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnableKubernetes(dir); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.kubernetes(t.Context(), 5)
+	if err != nil || len(items) != 1 || items[0].UID != "node" {
+		t.Fatal(items, err)
+	}
+	broken.Store(true)
+	if _, err = s.kubernetes(t.Context(), 5); err == nil {
+		t.Fatal("accepted truncated snapshot")
+	}
+}

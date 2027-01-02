@@ -13,6 +13,7 @@ import (
 
 // One inventory per Ark database. Never infer a source from a URL or a display name.
 type Inventory struct {
+	Kubernetes   []KubernetesItem
 	Source       string
 	Projects     map[uint64]string
 	Environments map[uint64]Environment
@@ -71,7 +72,7 @@ func (s *Store) prepare(tx *gorm.DB, inv *Inventory, hosts []Host, actor string,
 		claimed[b.UUID] = b.Agent
 	}
 	var old []CI
-	if err = tx.Where("type_id = ? AND discovered = ?", s.types["host"].ID, true).Find(&old).Error; err != nil {
+	if err = tx.Where("type_id = ? AND discovered = ?", s.typeID("host"), true).Find(&old).Error; err != nil {
 		return err
 	}
 	legacy := map[string]CI{}
@@ -85,7 +86,7 @@ func (s *Store) prepare(tx *gorm.DB, inv *Inventory, hosts []Host, actor string,
 			return errors.New("missing resource identity")
 		}
 		if agent, ok := claimed[h.UUID]; ok && agent != h.ID {
-			return errors.New("Manage UUID conflict")
+			return errors.New("manage UUID conflict")
 		}
 		claimed[h.UUID] = h.ID
 		if h.ProjectID != 0 && inv.Projects[h.ProjectID] == "" {
@@ -97,7 +98,7 @@ func (s *Store) prepare(tx *gorm.DB, inv *Inventory, hosts []Host, actor string,
 		c, exists := legacy[h.key()]
 		if b, ok := inv.bindings[h.ID]; ok {
 			if b.UUID != h.UUID || c.ID != b.CIID {
-				return errors.New("Manage identity changed; reconcile binding before sync")
+				return errors.New("manage identity changed; reconcile binding before sync")
 			}
 		} else if exists {
 			if inv.Approved[fmt.Sprint(h.ID)] != h.UUID || c.Attributes["hostname"] != h.Hostname || c.IP != h.IP || c.Attributes["manage_project_id"] != h.attributes()["manage_project_id"] {
@@ -119,7 +120,8 @@ func (s *Store) prepare(tx *gorm.DB, inv *Inventory, hosts []Host, actor string,
 			return err
 		}
 		c := before
-		c.TypeID = s.types["cluster"].ID
+		c.Type = "cluster"
+		c.TypeID = s.typeID("cluster")
 		c.Discovered = true
 		c.ExternalKey = &key
 		c.Name = env.Name
@@ -131,9 +133,10 @@ func (s *Store) prepare(tx *gorm.DB, inv *Inventory, hosts []Host, actor string,
 			c.Name = fmt.Sprintf("%s [Manage %d/%d]", env.Name, env.ProjectID, id)
 		}
 		c.Attributes = Attrs{"manage_source": inv.Source, "manage_project_id": fmt.Sprint(env.ProjectID), "manage_project_name": inv.Projects[env.ProjectID], "manage_cluster_id": fmt.Sprint(id), "manage_cluster_name": env.Name}
-		if note, ok := before.Attributes["note"]; ok {
+		if note, ok := before.Attributes["note"]; ok && before.Attributes["manage_project_id"] == c.Attributes["manage_project_id"] && before.Attributes["manage_source"] == c.Attributes["manage_source"] {
 			c.Attributes["note"] = note
 		}
+		preserveCustom(before.Attributes, c.Attributes)
 		c.LastSeen = &now
 		if c.ID == 0 {
 			c.Status = "active"
@@ -164,12 +167,18 @@ func (s *Store) bindHost(tx *gorm.DB, inv *Inventory, h Host, actor string, now 
 		}
 	}
 	b.Agent, b.UUID, b.CIID, b.Project, b.Cluster, b.Seen = h.ID, h.UUID, c.ID, h.ProjectID, h.ClusterID, now
+	inv.bindings[h.ID] = b
 	if err := tx.Save(&b).Error; err != nil {
 		return err
 	}
 	target := inv.clusters[h.ClusterID]
+	c.Type = "host"
+	return s.bindManaged(tx, c, target, "belongs_to", fmt.Sprint(h.ProjectID), actor, batch)
+}
+
+func (s *Store) bindManaged(tx *gorm.DB, c, target CI, kind, scope, actor string, batch uint) error {
 	var edges []Relation
-	if err := tx.Where("src_ci_id = ?", c.ID).Find(&edges).Error; err != nil {
+	if err := tx.Where("src_ci_id = ? AND kind = ?", c.ID, kind).Find(&edges).Error; err != nil {
 		return err
 	}
 	exists := false
@@ -199,10 +208,12 @@ func (s *Store) bindHost(tx *gorm.DB, inv *Inventory, h Host, actor string, now 
 	if exists || target.ID == 0 {
 		return nil
 	}
-	if err := checkCycle(tx, c.ID, target.ID); err != nil {
-		return err
+	if kind == "belongs_to" {
+		if err := checkCycle(tx, c.ID, target.ID); err != nil {
+			return err
+		}
 	}
-	edge := Relation{SrcID: c.ID, DstID: target.ID, Src: s.ref(c), Dst: s.ref(target), Kind: "belongs_to", Managed: true, Scope: fmt.Sprint(h.ProjectID), BatchID: batch}
+	edge := Relation{SrcID: c.ID, DstID: target.ID, Src: s.ref(c), Dst: s.ref(target), Kind: kind, Managed: true, Scope: scope, BatchID: batch}
 	if err := tx.Create(&edge).Error; err != nil {
 		return err
 	}

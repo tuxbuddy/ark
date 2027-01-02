@@ -48,14 +48,14 @@ func (s *Store) visibleCIs(db *gorm.DB) *gorm.DB {
 	}
 	attr := func(name string) string {
 		expr := "JSON_EXTRACT(attributes, '$.manage_" + name + "')"
-		if db.Dialector.Name() == "mysql" {
+		if db.Name() == "mysql" {
 			return "BINARY JSON_UNQUOTE(" + expr + ")"
 		}
 		return expr
 	}
 	cluster := attr("cluster_id")
 	host := attr("host_id") + " || ':' || COALESCE(" + cluster + ",'0') || ':' || " + attr("resource_id")
-	if db.Dialector.Name() == "mysql" {
+	if db.Name() == "mysql" {
 		host = "CONCAT(" + attr("host_id") + ",':',COALESCE(" + cluster + ",'0'),':'," + attr("resource_id") + ")"
 	}
 	keys := make([]string, 0, len(d.Hosts))
@@ -67,8 +67,8 @@ func (s *Store) visibleCIs(db *gorm.DB) *gorm.DB {
 	hostSet, hostArg := grantSet(db, keys)
 	clusterSet, clusterArg := grantSet(db, d.Clusters)
 	return q.Where(attr("project_id")+" = ?", d.ID).
-		Where("(discovered = ? OR ("+attr("source")+" = ? AND ((type_id = ? AND "+cluster+" IN "+clusterSet+") OR (type_id = ? AND ("+host+") IN "+hostSet+"))))",
-			false, d.Source, s.types["cluster"].ID, clusterArg, s.types["host"].ID, hostArg)
+		Where("(discovered = ? OR ("+attr("source")+" = ? AND ((type_id = ? AND "+cluster+" IN "+clusterSet+") OR (type_id IN ? AND ("+host+") IN "+hostSet+"))))",
+			false, d.Source, s.typeID("cluster"), clusterArg, []uint{s.typeID("host"), s.typeID("k8s_node"), s.typeID("k8s_pod")}, hostArg)
 }
 
 // Above a modest size, one JSON parameter avoids thousands of placeholders
@@ -78,7 +78,7 @@ func grantSet(db *gorm.DB, values []string) (string, any) {
 		return "?", values
 	}
 	raw, _ := json.Marshal(values)
-	if db.Dialector.Name() == "mysql" {
+	if db.Name() == "mysql" {
 		return "(SELECT granted FROM JSON_TABLE(?, '$[*]' COLUMNS (granted VARBINARY(640) PATH '$')) AS allowed_keys)", string(raw)
 	}
 	return "(SELECT value FROM json_each(?))", string(raw)

@@ -59,15 +59,15 @@ docker compose -f deploy/compose.yaml --env-file .env config -q
 docker compose -f deploy/compose.yaml --env-file .env up -d
 ```
 
-镜像默认使用本机 CPU 架构，可用 `make image ARCH=amd64` 交叉构建 Linux amd64 镜像，或在目标架构机器上 `docker build -t ark:0.3.0 .`。若本机仍在运行演示，先停止演示释放端口。默认 SQLite 使用 `ark-data` 卷中的 `/app/data/ark.db`。MySQL 请指定独立数据库（`utf8mb4` 字符集，二进制排序如 `utf8mb4_0900_bin`）和带 `parseTime=true&loc=UTC` 的 DSN。`-schema=auto`（默认）在启动时自动迁移表结构并注册四种模型；`-schema=migrate` 只在 `ARK_DB_DRIVER=mysql` 时创建或升级表结构后退出，可交给单独的迁移步骤；`-schema=prepared` 不执行任何表结构变更，只核对所需列存在后提供服务，供多副本日常运行。升级前备份数据库。
+镜像默认使用本机 CPU 架构，可用 `make image ARCH=amd64` 交叉构建 Linux amd64 镜像，或在目标架构机器上 `docker build -t ark:0.5.0 .`。若本机仍在运行演示，先停止演示释放端口。默认 SQLite 使用 `ark-data` 卷中的 `/app/data/ark.db`。MySQL 请指定独立数据库（`utf8mb4` 字符集，二进制排序如 `utf8mb4_0900_bin`）和带 `parseTime=true&loc=UTC` 的 DSN。`-schema=auto`（默认）在启动时自动迁移表结构并注册四种模型；`-schema=migrate` 只在 `ARK_DB_DRIVER=mysql` 时创建或升级表结构后退出，可交给单独的迁移步骤；`-schema=prepared` 不执行任何表结构变更，只核对所需列存在后提供服务，供多副本日常运行。升级前备份数据库。
 
 ## 数据口径
 
 - 主机来自 `GET /api/v1/agents?page=1&page_size=100`，使用 `X-API-Key`。首次启动立即拉取，默认每 5 分钟执行。单轮限时 2 分钟、清单上限 10 万条。失败可从控制台重试。同步执行权、最近摘要和下次计划时间保存在数据库的 `sync_control` 行，多个副本共享，重启后保留；同一时刻只有一个副本执行定时同步，执行中的手动触发返回 `sync_running`。
 - 仅启用基础同步时，主机用 Manage 的 `id` 识别，缺失时使用主机名和 IP 组合。来源 ID 按字符串保存，内存单位为 KiB，心跳为 Unix 秒。基础同步只保存上游集群 ID，开启部门和环境同步后按来源、部门、环境编号维护归属，业务归属在 Ark 维护。来源清单缺失不会自动删除或退役资产。更换为另一个独立的 Manage 实例前请先隔离数据库，避免 ID 重用。
-- 手工创建集群、应用、负责人。采集主机仅可改状态、备注和关系。资产可以退役。未归属指没有任何出向归属的在用主机。
+- 手工创建集群、应用、负责人。采集主机可改状态、备注、已定义的扩展字段和人工关系。资产可以退役。未归属指没有任何出向归属的在用主机。
 - 归属方向为子项 → 父项，允许多个父项，拒绝自环和间接环。关系增删在两端记录。详情展示最近 100 条，全局记录可分页。只更新心跳和最近采集时间不会产生配置变更。
-- 拓扑展示当前节点的直接上下游，可以逐层点选。v1 使用固定模型，部门角色由 Manage 提供。设计取舍见 [实施记录](docs/design.md)。
+- 拓扑展示当前节点的直接上下游，可以逐层点选。[模型与订阅](docs/models.md)支持自定义模型、六类字段、关系约束、质量统计、拓扑导出、变更回调和可选的 Kubernetes 元数据同步。部门角色由 Manage 提供。设计取舍见 [实施记录](docs/design.md)。
 
 ## API 和检查
 

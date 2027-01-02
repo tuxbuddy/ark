@@ -196,9 +196,7 @@
             "type": "integer"
           },
           "kind": {
-            "enum": [
-              "belongs_to"
-            ],
+            "description": "关系类型 code（belongs_to/runs_on/depends_on/member_of/owns 或自定义）",
             "type": "string"
           },
           "src": {
@@ -281,12 +279,7 @@
         "type": "object"
       },
       "Type": {
-        "enum": [
-          "host",
-          "cluster",
-          "app",
-          "owner"
-        ],
+        "pattern": "^[a-z][a-z0-9_]{0,31}$",
         "type": "string"
       }
     },
@@ -384,6 +377,191 @@
         }
       ]
     },
+    "/api/v1/ci-attribute-defs": {
+      "get": {
+        "operationId": "attrDefs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "items": {
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "字段定义"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "受控自定义字段定义列表"
+      },
+      "parameters": [
+        {
+          "description": "启用 Manage 授权时可选的部门编号。留空时超级管理员查看全库，其他用户查看首个已授权部门。服务端逐次核对权限。",
+          "in": "header",
+          "name": "X-Ark-Project",
+          "schema": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "createAttrDef",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "enum_values": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "field_group": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "searchable": {
+                    "type": "boolean"
+                  },
+                  "type_code": {
+                    "type": "string"
+                  },
+                  "value_type": {
+                    "enum": [
+                      "string",
+                      "number",
+                      "enum",
+                      "tags",
+                      "date",
+                      "ref"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type_code",
+                  "key"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "已保存的字段定义"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "新增或更新受控自定义字段并重建索引"
+      }
+    },
+    "/api/v1/ci-attribute-defs/{id}": {
+      "delete": {
+        "operationId": "deleteAttrDef",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            },
+            "description": "已删除"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "删除受控自定义字段并重建索引"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      ]
+    },
     "/api/v1/ci-types": {
       "get": {
         "operationId": "types",
@@ -428,7 +606,72 @@
             "type": "string"
           }
         }
-      ]
+      ],
+      "post": {
+        "operationId": "createType",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "code": {
+                    "description": "小写字母开头，a-z0-9_，最长 32",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/CIType"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "已创建的模型"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "新增受控 CI 类型（模型设计器）"
+      }
     },
     "/api/v1/cis": {
       "get": {
@@ -462,6 +705,22 @@
             "name": "unassigned",
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "description": "受控自定义字段 key（与 attr_value 搭配的精确筛选）",
+            "in": "query",
+            "name": "attr_key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "受控自定义字段值",
+            "in": "query",
+            "name": "attr_value",
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -564,11 +823,8 @@
                   {
                     "properties": {
                       "type": {
-                        "enum": [
-                          "cluster",
-                          "app",
-                          "owner"
-                        ],
+                        "description": "手工模型编码",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$",
                         "type": "string"
                       }
                     },
@@ -784,9 +1040,7 @@
                   },
                   "kind": {
                     "default": "belongs_to",
-                    "enum": [
-                      "belongs_to"
-                    ],
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$",
                     "type": "string"
                   }
                 },
@@ -883,6 +1137,334 @@
         {
           "in": "path",
           "name": "rel_id",
+          "required": true,
+          "schema": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        }
+      ]
+    },
+    "/api/v1/quality": {
+      "get": {
+        "operationId": "quality",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "质量摘要"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "资产数据质量视图"
+      },
+      "parameters": [
+        {
+          "description": "启用 Manage 授权时可选的部门编号。留空时超级管理员查看全库，其他用户查看首个已授权部门。服务端逐次核对权限。",
+          "in": "header",
+          "name": "X-Ark-Project",
+          "schema": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/v1/relation-kinds": {
+      "get": {
+        "operationId": "relationKinds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "items": {
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "关系类型列表"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "关系类型目录"
+      },
+      "parameters": [
+        {
+          "description": "启用 Manage 授权时可选的部门编号。留空时超级管理员查看全库，其他用户查看首个已授权部门。服务端逐次核对权限。",
+          "in": "header",
+          "name": "X-Ark-Project",
+          "schema": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "createRelationKind",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "dst_type": {
+                    "type": "string"
+                  },
+                  "max_parents": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "src_type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "已保存的关系类型"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "新增关系类型"
+      }
+    },
+    "/api/v1/subscriptions": {
+      "get": {
+        "operationId": "subscriptions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "items": {
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "订阅列表"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "资产变更订阅列表"
+      },
+      "parameters": [
+        {
+          "description": "启用 Manage 授权时可选的部门编号。留空时超级管理员查看全库，其他用户查看首个已授权部门。服务端逐次核对权限。",
+          "in": "header",
+          "name": "X-Ark-Project",
+          "schema": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "createSubscription",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "event_types": {
+                    "description": "逗号分隔：create,update,relation_add,relation_remove",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "secret": {
+                    "type": "string"
+                  },
+                  "type_filter": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "url"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/OK"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "已保存的订阅"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "新增资产变更订阅（webhook）"
+      }
+    },
+    "/api/v1/subscriptions/{id}": {
+      "delete": {
+        "operationId": "deleteSubscription",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ark-Request",
+            "required": true,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OK"
+                }
+              }
+            },
+            "description": "已删除"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "删除订阅"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
           "required": true,
           "schema": {
             "minimum": 1,

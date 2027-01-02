@@ -78,7 +78,12 @@ func (s *Store) importInventory(ctx context.Context, hosts []Host, actor string,
 	if department(ctx) != nil {
 		return stats, ErrForbidden
 	}
-	t := s.types["host"]
+	t, _ := s.typeByCode("host")
+	if inv != nil && len(inv.Kubernetes) > 0 {
+		if err := s.ensureKubernetesModels(ctx); err != nil {
+			return stats, err
+		}
+	}
 	if !t.AutoSync {
 		return stats, Conflict("sync_disabled", "主机模型未启用同步")
 	}
@@ -115,6 +120,9 @@ func (s *Store) importInventory(ctx context.Context, hosts []Host, actor string,
 			}
 		}
 		if inv != nil {
+			if err := s.importKubernetes(tx, inv, actor, now, batch.ID); err != nil {
+				return err
+			}
 			// A run that changed no managed relation is not a revertible batch.
 			var ops int64
 			if err := tx.Model(&BatchRelation{}).Where("batch_id = ?", batch.ID).Count(&ops).Error; err != nil {
@@ -221,6 +229,7 @@ func importOne(tx *gorm.DB, t CIType, h Host, now time.Time, actor string, stats
 		}
 	}
 	c := old
+	c.Type = t.Code
 	c.Name, c.IP, c.ExternalKey, c.LastSeen = name, h.IP, &key, &now
 	c.Attributes = h.attributes()
 	if old.ID == 0 {
@@ -233,6 +242,7 @@ func importOne(tx *gorm.DB, t CIType, h Host, now time.Time, actor string, stats
 	if note, ok := old.Attributes["note"]; ok && old.Attributes["manage_project_id"] == c.Attributes["manage_project_id"] {
 		c.Attributes["note"] = note
 	}
+	preserveCustom(old.Attributes, c.Attributes)
 	changed, err := save(tx, old, &c, "sync", actor)
 	if changed {
 		stats.Updated++

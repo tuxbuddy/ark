@@ -142,8 +142,10 @@ func (s *Store) RevertBatch(ctx context.Context, actor string, id uint) (SyncBat
 			if n != 0 {
 				return Conflict("batch_changed", "批次对应的关系已变化，无法按批撤回")
 			}
-			if err := checkCycle(tx, op.SrcID, op.DstID); err != nil {
-				return err
+			if op.Kind == "belongs_to" {
+				if err := checkCycle(tx, op.SrcID, op.DstID); err != nil {
+					return err
+				}
 			}
 			edge := Relation{SrcID: op.SrcID, DstID: op.DstID, Kind: op.Kind, Managed: true, Scope: op.Scope, BatchID: op.PrevBatch, Src: s.ref(src), Dst: s.ref(dst)}
 			if err := tx.Create(&edge).Error; err != nil {
