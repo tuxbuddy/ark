@@ -75,3 +75,16 @@ spec:
 3. 通过两端的 Secret 分别注入相同的专用随机 `ARK_CONTEXT_TOKEN`（至少 32 字节），与采集和登录凭据隔离。配置 Ark 的 `ARK_CONTEXT_PROJECTS` 为逗号分隔的允许部门编号。manage-service 设置 `ARK_CONTEXT_SOURCE` 与上面的来源一致，`ARK_CONTEXT_URL` 指向 Ark 服务根地址。使用受保护的内部网络或 HTTPS。轮换时同时更新两个 Secret 并重启两端。
 4. 在 Manage 按部门打开主机列表和详情，抽查归属、其他部门隔离和缺失状态。应用、负责人需在 Ark 标注部门并确认关系。停用展示时清空 manage-service 的 `ARK_CONTEXT_URL`，移除 Ark 的 `ARK_CONTEXT_TOKEN` 并重启对应服务。保留来源与台账，避免退回旧身份匹配模式。
 5. 若环境派生有误，先停止同步（移除 `ARK_MANAGE_URL` 或缩容），在 Ark 控制台「同步主机」按时间倒序撤回最近的未撤回同步批次：移除该批新增的托管关系并恢复被它替换的关系，人工归属和变更历史保留。派生集群和主机绑定不随批次删除，修正配置后重新同步会生成新批次。
+
+## 可选的 Nacos 同步配置
+
+Ark 可在启动时从 Nacos 读取 `sync_interval` 和可选的 `manage_projects`。这两项按环境变量、Nacos、挂载的 YAML 顺序取值。更改配置后滚动重启，并核对同步范围和下次调度时间。使用项目密钥时，仍须为允许同步的每个项目挂载专用的只读密钥。
+
+在工作负载中设置 `NACOS_CONFIG_ENABLED=true`、`NACOS_CONFIG_ADDR`（主机和端口，例如 `nacos.example.org:8848`）、`NACOS_CONFIG_NAMESPACE`、`NACOS_CONFIG_DATA_ID`。可选 `NACOS_CONFIG_GROUP` 和 `NACOS_CONFIG_GRPC_PORT`（默认使用基准端口加 1000）。`ARK_ENV=prod` 时数据标识必须以 `-prod.yaml` 结尾。启用认证时通过 Secret 提供 `NACOS_CONFIG_USERNAME` 和 `NACOS_CONFIG_PASSWORD`。最小文档如下。
+
+```yaml
+sync_interval: 5m
+manage_projects: "1,2"
+```
+
+启用后首读失败会重试，文档缺失、格式错误或包含未允许的字段时拒绝启动。数据库、登录、授权、密钥路径、访问令牌和服务地址由本地配置与 Secret 控制。演示和独立迁移均不连接配置中心。

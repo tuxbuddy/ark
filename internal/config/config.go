@@ -118,6 +118,9 @@ func LoadWithOptions(demo bool, opts LoadOptions) (Config, error) {
 	if c.Demo {
 		return demoConfig(c.Addr)
 	}
+	if err := loadSyncConfig(&c, fetchSyncConfig); err != nil {
+		return Config{}, err
+	}
 	if c.Driver == defaultDriver && c.DSN == "" {
 		c.DSN = "data/ark.db"
 	}
