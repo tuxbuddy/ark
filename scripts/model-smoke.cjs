@@ -1,0 +1,180 @@
+// Run against a fresh local -demo process only. Requires @playwright/test and
+// Chromium (set BROWSER_CHANNEL=chrome to use a locally installed Chrome).
+const { chromium, expect } = require("@playwright/test");
+const { spawn } = require("node:child_process");
+const { createServer } = require("node:http");
+const { once } = require("node:events");
+const { setTimeout: delay } = require("node:timers/promises");
+
+async function smoke() {
+  const received = [];
+  const errors = [];
+  const events = createServer(async (req, res) => {
+    let body = "";
+    for await (const data of req) body += data;
+    received.push({
+      key: req.headers["idempotency-key"],
+      event: req.headers["x-ark-event"],
+      body: JSON.parse(body),
+    });
+    res.end();
+  });
+  events.listen(0, "127.0.0.1");
+  await once(events, "listening");
+  const sock = createServer();
+  sock.listen(0, "127.0.0.1");
+  await once(sock, "listening");
+  const addr = "127.0.0.1:" + sock.address().port;
+  await new Promise((resolve) => sock.close(resolve));
+  const base = "http://" + addr;
+  const child = spawn(process.argv[2] || "./ark", ["-demo"], {
+    env: { ...process.env, ARK_ADDR: addr },
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  let browser, page;
+  try {
+    for (let i = 0; i < 100; i++) {
+      if (child.exitCode !== null) throw Error("Ark startup failed");
+      if (
+        await fetch(base + "/readyz")
+          .then((x) => x.ok)
+          .catch(() => false)
+      )
+        break;
+      await delay(100);
+    }
+    browser = await chromium.launch({
+      channel: process.env.BROWSER_CHANNEL,
+      headless: true,
+    });
+    page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("response", (r) => {
+      if (r.status() >= 400) errors.push(r.status() + " " + r.url());
+    });
+    const at = (s) => page.locator(s);
+    const doAction = (action) =>
+      at('[data-do="' + action + '"]')
+        .first()
+        .click();
+    await page.goto(base + "/#/model");
+    await expect(at(".demo")).toBeVisible();
+    await at("#mt-code").fill("service");
+    await at("#mt-name").fill("业务服务 <v1>");
+    await doAction("mtype");
+    await expect(at("main")).toContainText("业务服务 <v1>");
+    for (const [key, label, kind] of [
+      ["cost_center", "成本中心", "string"],
+      ["tier", "分级", "enum"],
+      ["quota", "配额", "number"],
+      ["groups", "标签", "tags"],
+      ["expires", "到期日", "date"],
+      ["related", "引用", "ref"],
+    ]) {
+      await at("#ma-type").selectOption("service");
+      await at("#ma-key").fill(key);
+      await at("#ma-label").fill(label);
+      await at("#ma-vt").selectOption(kind);
+      if (kind === "enum") await at("#ma-enum").fill("核心,普通");
+      await at("#ma-req").check();
+      await at("#ma-search").check();
+      await doAction("mattr");
+      await expect(at("tbody").filter({ hasText: key }).first()).toBeVisible();
+    }
+    await at("#ms-name").fill("测试通知");
+    await at("#ms-url").fill("http://127.0.0.1:" + events.address().port);
+    await at("#ms-ev").selectOption(
+      "create,update,relation_add,relation_remove",
+    );
+    await at("#ms-type").selectOption("service");
+    await doAction("msub");
+    await expect(at("main")).toContainText("测试通知");
+    if (process.env.ARK_SCREEN)
+      await page.screenshot({
+        path: process.env.ARK_SCREEN + "-model.png",
+        fullPage: true,
+      });
+    await at('nav [href="#/assets"]').click();
+    await at("[data-do=type][data-id=service]").click();
+    await expect(at("[data-id=service][aria-pressed=true]")).toBeVisible();
+    await doAction("create");
+    const attr = (name) => at('#editor [name="' + name + '"]');
+    await attr("name").fill("订单服务");
+    await attr("cost_center").fill("研发");
+    await attr("tier").selectOption("核心");
+    await attr("quota").fill("0");
+    await attr("groups").fill("云端,生产");
+    await attr("expires").fill("2030-04-15");
+    await attr("related").fill("1");
+    await at("#editor .primary").click();
+    await expect(at("#drawer")).toContainText("研发");
+    const id = await at("#drawer [data-do=edit]").getAttribute("data-id");
+    await at("#drawer [data-do=edit]").click();
+    await expect(attr("quota")).toHaveValue("0");
+    await expect(attr("groups")).toHaveValue("云端, 生产");
+    await attr("cost_center").fill("财务");
+    await at("#editor .primary").click();
+    await expect(at("#drawer")).toContainText("财务");
+    await at("#drawer [data-do=close]").click();
+    await at("#attr-key").selectOption("cost_center");
+    await at("#attr-value").fill("研发");
+    await expect(at("#results")).toContainText("暂无符合筛选条件的资产");
+    await at("#attr-value").fill("财务");
+    await expect(at("#results")).toContainText("订单服务");
+    await at("#results .entity").first().click();
+    await at("#drawer [data-id=relations]").click();
+    await doAction("addlink");
+    await at("#relation-kind").selectOption("depends_on");
+    await at("#editor [data-target]").first().click();
+    await at("#editor .primary").click();
+    await expect(at("#drawer .related")).toContainText("依赖");
+    await at("#drawer [data-do=graph]").click();
+    await at("#graph-kind").selectOption("depends_on");
+    await expect(at(".parents .node")).toContainText("依赖");
+    const [dl] = await Promise.all([
+      page.waitForEvent("download"),
+      doAction("exportgraph"),
+    ]);
+    const exportGraph = JSON.parse(
+      require("node:fs").readFileSync(await dl.path(), "utf8"),
+    );
+    expect(exportGraph.id).toEqual(Number(id));
+    expect(exportGraph.relations[0].kind).toEqual("depends_on");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base + "/#/model");
+    await expect(at("#mt-code")).toBeVisible();
+    expect(
+      await page.evaluate(() => document.body.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+    await expect.poll(() => received.length, { timeout: 16000 }).toEqual(3);
+    expect(new Set(received.map((x) => x.key)).size).toBe(3);
+    expect(received.map((x) => x.event)).toEqual([
+      "create",
+      "update",
+      "relation_add",
+    ]);
+    expect(JSON.stringify(received)).not.toContain("财务");
+    expect(errors).toEqual([]);
+    console.log(
+      "PASS / 6 field types, edits, search, relationships, export, mobile, webhook",
+      received.map((x) => x.event),
+    );
+  } catch (err) {
+    console.error(
+      errors,
+      await page?.locator("#toast, #editor .error").allTextContents(),
+    );
+    if (page && process.env.ARK_SCREEN)
+      await page.screenshot({ path: process.env.ARK_SCREEN + "-error.png" });
+    throw err;
+  } finally {
+    await browser?.close();
+    child.kill("SIGTERM");
+    events.close();
+  }
+}
+smoke().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

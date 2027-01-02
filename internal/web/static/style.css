@@ -1156,7 +1156,7 @@ aside {
     font-size: 12px;
   }
   .children:before {
-    content: "下属资产";
+    content: "指向本资产";
   }
   .tree div.center:before {
     content: "当前资产";
@@ -1167,7 +1167,7 @@ aside {
     margin-bottom: 8px;
   }
   .parents:before {
-    content: "归属目标";
+    content: "本资产指向";
   }
 }
 
@@ -1207,3 +1207,36 @@ aside {
   #scope select { flex: 1; max-width: none; padding: 7px; }
   .role { padding: 5px 7px; }
 }
+
+/* Shared model catalog and schema-driven controls */
+.custom-type { --color: #1e83a7; --soft: #e5f8ff; }
+.card span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card { min-width: 0; }
+.model-cards .card { display: flex; justify-content: center; }
+.model-panel { margin-bottom: 20px; }
+.model-panel .toolbar { padding: 16px 22px; flex-wrap: wrap; gap: 8px; }
+.model-panel table { width: 100%; min-width: 530px; border-collapse: collapse; }
+.model-panel :is(th,td) { text-align: left; padding: 10px 22px; border-bottom: 1px solid var(--line); font-size: 13px; height: auto; max-width: 320px; white-space: normal; overflow-wrap: anywhere; }
+.model-panel :is(th,td:last-child) { white-space: nowrap; }
+.model-panel td button + button { margin-left: 12px; }
+.model-form, .field-filter { display: flex; gap: 14px; flex-wrap: wrap; padding: 16px 22px; background: #f9fbfe; align-items: flex-end; }
+.model-form label { display: grid; flex: 1 1 128px; gap: 6px; color: var(--muted); font-size: 13px; min-width: 0; }
+.model-form label[hidden] { display: none; }
+.model-form :is(input,select), .field-filter :is(input,select), .graphbar select { border: 1px solid var(--line); border-radius: 7px; background-color: white; height: 36px; padding: 0 10px; font-size: 13px; min-width: 0; max-width: 100%; }
+.model-form :is(input,select) { width: 100%; }
+.model-form .check { display: flex; align-items: center; flex: 0 0 auto; height: 36px; }
+.model-form input[type=checkbox] { height: 16px; width: 16px; accent-color: #3069cd; }
+.field-filter { align-items: center; font-size: 13px; }
+.graphbar select { max-width: 55%; }
+#custom fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 0 16px 14px; margin: 20px 0 0; min-width: 0; }
+#custom legend { color: var(--muted); font-size: 13px; padding-inline: 5px; }
+#custom label { overflow-wrap: anywhere; }
+#custom :is(input,select) { min-width: 0; }
+@media(max-width: 650px) {
+ .model-panel .toolbar,.model-form,.field-filter { padding: 12px; }
+ .model-panel :is(th,td) { padding: 10px; }
+ .model-form label { flex-basis: 110px; }
+}
+.quality-summary { color: var(--muted); font-size: 13px; margin: -4px 0 18px; line-height: 1.8; }
+.graphbar, .page-head .actions { flex-wrap: wrap; }
+@media (max-width: 650px) { .page-head:has([data-do="graphcsv"]) { flex-wrap: wrap; gap: 10px; } }

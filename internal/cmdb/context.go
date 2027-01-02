@@ -111,7 +111,7 @@ func (s *Store) Contexts(ctx context.Context, req ContextRequest, fresh time.Dur
 		// objects, retired parents and paths through unrelated projects stay private.
 		parents := func(children []uint) ([]Relation, error) {
 			var edges []Relation
-			err := tx.Where("src_ci_id IN ? AND scope = ?", children, req.Project).Preload("Target").Order("id").Find(&edges).Error
+			err := tx.Where("src_ci_id IN ? AND scope = ? AND kind = ?", children, req.Project, "belongs_to").Preload("Target").Order("id").Find(&edges).Error
 			return edges, err
 		}
 		allowed := func(c CI) bool { return c.Status == "active" && c.Attributes["manage_project_id"] == req.Project }
@@ -132,7 +132,7 @@ func (s *Store) Contexts(ctx context.Context, req ContextRequest, fresh time.Dur
 				return err
 			}
 			for _, e := range second {
-				if allowed(e.Target) && s.codes[e.Target.TypeID] == "owner" {
+				if allowed(e.Target) && s.codeByID(e.Target.TypeID) == "owner" {
 					owners[e.SrcID] = append(owners[e.SrcID], e.Target.Name)
 				}
 			}
@@ -143,7 +143,7 @@ func (s *Store) Contexts(ctx context.Context, req ContextRequest, fresh time.Dur
 			if a.State != "linked" || !allowed(t) {
 				continue
 			}
-			switch s.codes[t.TypeID] {
+			switch s.codeByID(t.TypeID) {
 			case "owner":
 				a.HostOwners = append(a.HostOwners, t.Name)
 			case "app":

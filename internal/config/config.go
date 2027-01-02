@@ -41,6 +41,7 @@ type Config struct {
 	ManageSource        string   `yaml:"manage_source" env:"ARK_MANAGE_SOURCE"`
 	Endpoint            string   `yaml:"manage_url" env:"ARK_MANAGE_URL"`
 	APIKey              string   `yaml:"manage_api_key" env:"ARK_MANAGE_API_KEY"`
+	KubernetesKeyDir    string   `yaml:"manage_k8s_key_dir" env:"ARK_MANAGE_K8S_KEY_DIR"`
 	ProjectKeyDir       string   `yaml:"manage_project_key_dir" env:"ARK_MANAGE_PROJECT_KEY_DIR"`
 	ManageProjects      string   `yaml:"manage_projects" env:"ARK_MANAGE_PROJECTS"`
 	SyncProjects        []uint64 `yaml:"-"`
@@ -159,6 +160,9 @@ func LoadWithOptions(demo bool, opts LoadOptions) (Config, error) {
 		return c, errors.New("set ARK_MANAGE_SOURCE, ARK_CONTEXT_PROJECTS and a dedicated ARK_CONTEXT_TOKEN (32+ bytes)")
 	}
 	c.Endpoint = strings.TrimRight(c.Endpoint, "/")
+	if c.KubernetesKeyDir != "" && (c.ProjectKeyDir == "" || !filepath.IsAbs(c.KubernetesKeyDir) || filepath.Clean(c.KubernetesKeyDir) == "/" || filepath.Clean(c.ProjectKeyDir) == filepath.Clean(c.KubernetesKeyDir)) {
+		return c, errors.New("Kubernetes inventory requires separate project and k8s:read key directories")
+	}
 	if c.ManageProjects != "" || c.ProjectKeyDir != "" {
 		if !validURL(c.Endpoint, false) || c.APIKey != "" || c.ManageSource == "" || !filepath.IsAbs(c.ProjectKeyDir) || filepath.Dir(filepath.Clean(c.ProjectKeyDir)) == filepath.Clean(c.ProjectKeyDir) {
 			return c, errors.New("project sync requires Manage URL, source, absolute ARK_MANAGE_PROJECT_KEY_DIR and no global key")

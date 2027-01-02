@@ -77,7 +77,7 @@ func (a *Auth) lookup(ctx context.Context, subject, project string, overview boo
 	const limit = 4 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || res.StatusCode != 200 || len(raw) > limit || json.Unmarshal(raw, &out) != nil || out.Projects == nil {
-		return out, errors.New("Manage access unavailable")
+		return out, errors.New("manage access unavailable")
 	}
 	return out, nil
 }
@@ -127,7 +127,8 @@ func (a *Auth) Access(operation string) app.HandlerFunc {
 			return
 		}
 		switch operation {
-		case "list", "detail", "types", "changes", "create", "update", "link", "unlink":
+		case "list", "detail", "types", "changes", "create", "update", "link", "unlink",
+			"attrDefs", "relationKinds", "quality":
 		default:
 			reject(c, 403, "global_required")
 			return

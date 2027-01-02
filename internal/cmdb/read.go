@@ -10,6 +10,8 @@ import (
 type Filter struct {
 	Type, Status, Q string
 	Unassigned      bool
+	AttrKey         string
+	AttrValue       string
 }
 type Page[T any] struct {
 	List  []T   `json:"list"`
@@ -29,21 +31,31 @@ func (s *Store) Types(ctx context.Context) ([]CIType, error) {
 		N      int64
 	}
 	err := s.visibleCIs(s.db.WithContext(ctx)).Select("type_id, count(*) AS n").Group("type_id").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
 	counts := map[uint]int64{}
 	for _, r := range rows {
 		counts[r.TypeID] = r.N
 	}
-	var out []CIType
-	for _, code := range []string{"host", "cluster", "app", "owner"} {
-		t := s.types[code]
-		t.Count = counts[t.ID]
-		out = append(out, t)
+	var all []CIType
+	if err = s.db.WithContext(ctx).Order("id").Find(&all).Error; err != nil {
+		return nil, err
 	}
-	return out, err
+	for i := range all {
+		if _, ok := s.typeByCode(all[i].Code); !ok {
+			s.registerType(all[i])
+		}
+		all[i].Count = counts[all[i].ID]
+	}
+	return all, nil
 }
 func (s *Store) List(ctx context.Context, f Filter, page, size int) (Page[CI], error) {
 	var p Page[CI]
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.refreshTypes(tx); err != nil {
+			return err
+		}
 		var err error
 		p, err = s.list(tx, f, page, size)
 		return err
@@ -54,7 +66,7 @@ func (s *Store) list(db *gorm.DB, f Filter, page, size int) (Page[CI], error) {
 	p := Page[CI]{Page: page, Size: size}
 	q := s.visibleCIs(db)
 	if f.Type != "" {
-		t, ok := s.types[f.Type]
+		t, ok := s.typeByCode(f.Type)
 		if !ok {
 			return p, Bad("未知资产类型")
 		}
@@ -67,7 +79,10 @@ func (s *Store) list(db *gorm.DB, f Filter, page, size int) (Page[CI], error) {
 		q = q.Where("status = ?", f.Status)
 	}
 	if f.Unassigned {
-		q = q.Where("type_id = ? AND status = 'active' AND id NOT IN (?)", s.types["host"].ID, s.visibleRelations(db).Select("src_ci_id"))
+		q = q.Where("type_id = ? AND status = 'active' AND id NOT IN (?)", s.typeID("host"), s.visibleRelations(db).Where("kind = ?", "belongs_to").Select("src_ci_id"))
+	}
+	if key := strings.TrimSpace(f.AttrKey); key != "" {
+		q = q.Where("EXISTS (SELECT 1 FROM ci_attr_index idx WHERE idx.ci_id = ci.id AND idx.field_key = ? AND idx.value_text = ?)", key, strings.TrimSpace(f.AttrValue))
 	}
 	if str := strings.TrimSpace(f.Q); str != "" {
 		pattern := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(str) + "%"
@@ -83,13 +98,13 @@ func (s *Store) list(db *gorm.DB, f Filter, page, size int) (Page[CI], error) {
 	var ids []uint
 	for i := range p.List {
 		c := &p.List[i]
-		c.Type = s.codes[c.TypeID]
+		c.Type = s.codeByID(c.TypeID)
 		ids = append(ids, c.ID)
 		loc[c.ID] = c
 	}
 	if len(ids) > 0 {
 		var edges []Relation
-		if err := s.visibleRelations(db).Where("src_ci_id IN ?", ids).Preload("Target", brief).Order("id").Find(&edges).Error; err != nil {
+		if err := s.visibleRelations(db).Where("src_ci_id IN ? AND kind = ?", ids, "belongs_to").Preload("Target", brief).Order("id").Find(&edges).Error; err != nil {
 			return p, err
 		}
 		for _, r := range edges {
@@ -103,6 +118,9 @@ func brief(q *gorm.DB) *gorm.DB { return q.Select("id", "type_id", "name") }
 
 func (s *Store) Detail(ctx context.Context, id uint) (d Detail, err error) {
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.refreshTypes(tx); err != nil {
+			return err
+		}
 		c, e := s.get(tx, id)
 		if e != nil {
 			return e
@@ -115,7 +133,7 @@ func (s *Store) Detail(ctx context.Context, id uint) (d Detail, err error) {
 			r := &d.Relations[i]
 			r.Src = s.ref(r.Source)
 			r.Dst = s.ref(r.Target)
-			if r.SrcID == id {
+			if r.SrcID == id && r.Kind == "belongs_to" {
 				d.Parents = append(d.Parents, r.Dst)
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/glebarez/sqlite"
@@ -96,9 +97,37 @@ type Change struct {
 func (Change) TableName() string { return "ci_change_log" }
 
 type Store struct {
-	db    *gorm.DB
-	types map[string]CIType
-	codes map[uint]string
+	db                   *gorm.DB
+	allowLoopbackWebhook bool
+	typeMu               sync.RWMutex
+	types                map[string]CIType
+	codes                map[uint]string
+}
+
+// typeByCode / codeByID 带读锁访问类型注册表（支持运行时新增受控 CI 类型）。
+func (s *Store) typeByCode(code string) (CIType, bool) {
+	s.typeMu.RLock()
+	defer s.typeMu.RUnlock()
+	t, ok := s.types[code]
+	return t, ok
+}
+
+func (s *Store) codeByID(id uint) string {
+	s.typeMu.RLock()
+	defer s.typeMu.RUnlock()
+	return s.codes[id]
+}
+
+func (s *Store) typeID(code string) uint {
+	t, _ := s.typeByCode(code)
+	return t.ID
+}
+
+func (s *Store) registerType(t CIType) {
+	s.typeMu.Lock()
+	defer s.typeMu.Unlock()
+	s.types[t.Code] = t
+	s.codes[t.ID] = t.Code
 }
 
 func Open(driver, dsn string) (*gorm.DB, error) {
@@ -121,7 +150,7 @@ func Open(driver, dsn string) (*gorm.DB, error) {
 }
 
 func models() []any {
-	return []any{&CIType{}, &CI{}, &Relation{}, &Change{}, &HostBinding{}, &Snapshot{}, &SyncBatch{}, &BatchRelation{}, &syncControl{}}
+	return []any{&CIType{}, &CI{}, &Relation{}, &Change{}, &HostBinding{}, &Snapshot{}, &SyncBatch{}, &BatchRelation{}, &syncControl{}, &CIAttributeDef{}, &CIAttrIndex{}, &RelationKind{}, &CISubscription{}, &CIEventOutbox{}}
 }
 
 func Migrate(db *gorm.DB) error {
@@ -129,6 +158,9 @@ func Migrate(db *gorm.DB) error {
 		return err
 	}
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&syncControl{ID: 1}).Error; err != nil {
+		return err
+	}
+	if err := seedKinds(db); err != nil {
 		return err
 	}
 	for _, t := range seedTypes() {
@@ -166,8 +198,15 @@ func Prepared(db *gorm.DB) (*Store, error) {
 		if err := db.Where("code = ?", t.Code).First(&t).Error; err != nil {
 			return nil, err
 		}
-		s.types[t.Code] = t
-		s.codes[t.ID] = t.Code
+		s.registerType(t)
+	}
+	// 载入已持久化的自定义 CI 类型（模型设计器创建）。
+	var extra []CIType
+	if err := db.Order("id").Find(&extra).Error; err != nil {
+		return nil, err
+	}
+	for _, t := range extra {
+		s.registerType(t)
 	}
 	return s, nil
 }
@@ -179,10 +218,13 @@ func (s *Store) write(ctx context.Context, f func(*gorm.DB) error) error {
 		return ErrForbidden
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if tx.Dialector.Name() == "mysql" {
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&CIType{}, s.types["host"].ID).Error; err != nil {
+		if tx.Name() == "mysql" {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&CIType{}, s.typeID("host")).Error; err != nil {
 				return err
 			}
+		}
+		if err := s.refreshTypes(tx); err != nil {
+			return err
 		}
 		return f(tx)
 	})
@@ -198,10 +240,10 @@ func (s *Store) write(ctx context.Context, f func(*gorm.DB) error) error {
 func (s *Store) get(db *gorm.DB, id uint) (CI, error) {
 	var c CI
 	err := s.visibleCIs(db).First(&c, id).Error
-	c.Type = s.codes[c.TypeID]
+	c.Type = s.codeByID(c.TypeID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = ErrMissing
 	}
 	return c, err
 }
-func (s *Store) ref(c CI) Ref { return Ref{c.ID, c.Name, s.codes[c.TypeID]} }
+func (s *Store) ref(c CI) Ref { return Ref{c.ID, c.Name, s.codeByID(c.TypeID)} }

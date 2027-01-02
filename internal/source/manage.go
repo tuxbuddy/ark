@@ -29,6 +29,7 @@ type Sync struct {
 	store         *cmdb.Store
 	endpoint, key string
 	keys          tuxbuddy.ProjectKeys
+	kubeKeys      tuxbuddy.ProjectKeys
 	projects      []uint64
 	source        string
 	approved      map[string]string
@@ -152,6 +153,15 @@ func (s *Sync) snapshot(ctx context.Context) ([]cmdb.Host, *cmdb.Inventory, erro
 	for _, row := range snap.Clusters {
 		inv.Environments[row.ID] = cmdb.Environment(row)
 	}
+	if s.kubeKeys != nil {
+		for _, id := range s.projects {
+			items, err := s.kubernetes(ctx, id)
+			if err != nil {
+				return nil, nil, err
+			}
+			inv.Kubernetes = append(inv.Kubernetes, items...)
+		}
+	}
 	return snap.Agents, inv, nil
 }
 
@@ -204,4 +214,41 @@ func (s *Sync) Loop(ctx context.Context, interval time.Duration) {
 			return
 		}
 	}
+}
+
+// EnableKubernetes is opt-in. This endpoint has its own per-project read scope.
+// A missing or incomplete snapshot aborts the import before any CI is changed.
+func (s *Sync) EnableKubernetes(dir string) error {
+	if dir == "" || s.keys == nil || len(s.projects) == 0 {
+		return errors.New("Kubernetes inventory requires project keys")
+	}
+	s.kubeKeys = tuxbuddy.ProjectKeyDir(dir)
+	return nil
+}
+func (s *Sync) kubernetes(ctx context.Context, project uint64) ([]cmdb.KubernetesItem, error) {
+	key, err := s.kubeKeys(ctx, int64(project))
+	if err != nil {
+		return nil, err
+	}
+	raw, err := s.fetch(ctx, fmt.Sprintf("/api/v1/projects/%d/k8s-inventory", project), key)
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Code *int `json:"code"`
+		Data struct {
+			ProjectID uint64                `json:"project_id"`
+			Total     *int                  `json:"total"`
+			Items     []cmdb.KubernetesItem `json:"items"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &envelope) != nil || envelope.Code == nil || *envelope.Code != 0 || envelope.Data.ProjectID != project || envelope.Data.Total == nil || envelope.Data.Items == nil || *envelope.Data.Total != len(envelope.Data.Items) || len(envelope.Data.Items) > 10000 {
+		return nil, errors.New("invalid Kubernetes snapshot")
+	}
+	for _, item := range envelope.Data.Items {
+		if item.ProjectID != project {
+			return nil, errors.New("foreign Kubernetes asset")
+		}
+	}
+	return envelope.Data.Items, nil
 }

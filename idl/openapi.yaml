@@ -22,6 +22,31 @@ paths:
                   - {$ref: '#/components/schemas/OK'}
                   - {properties: {data: {type: array, items: {$ref: '#/components/schemas/CIType'}}}}
         default: &err {$ref: '#/components/responses/Error'}
+    post:
+      parameters:
+        - {in: header, name: X-Ark-Request, required: true, schema: {type: string, enum: ['1']}}
+      operationId: createType
+      summary: 新增受控 CI 类型（模型设计器）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string, description: 小写字母开头，a-z0-9_，最长 32}
+                name: {type: string}
+      responses:
+        '200':
+          description: 已创建的模型
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - {properties: {data: {$ref: '#/components/schemas/CIType'}}}
+        default: *err
   /api/v1/cis:
     parameters: [*project]
     get:
@@ -32,6 +57,8 @@ paths:
         - {in: query, name: status, schema: {$ref: '#/components/schemas/Status'}}
         - {in: query, name: q, description: 名称或 IP 前缀, schema: {type: string}}
         - {in: query, name: unassigned, description: 仅在用且无归属的主机, schema: {type: boolean}}
+        - {in: query, name: attr_key, description: 受控自定义字段 key（与 attr_value 搭配的精确筛选）, schema: {type: string}}
+        - {in: query, name: attr_value, description: 受控自定义字段值, schema: {type: string}}
         - &page {in: query, name: page, schema: {type: integer, minimum: 1, default: 1, maximum: 1000000}}
         - &size {in: query, name: page_size, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
       responses:
@@ -63,7 +90,7 @@ paths:
                 - {$ref: '#/components/schemas/Edit'}
                 - required: [type, name]
                   properties:
-                    type: {type: string, enum: [cluster, app, owner]}
+                    type: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$', description: 手工模型编码}
       responses:
         '200': &item
           description: 资产记录
@@ -125,7 +152,7 @@ paths:
               required: [dst_ci_id]
               properties:
                 dst_ci_id: {type: integer, minimum: 1}
-                kind: {type: string, enum: [belongs_to], default: belongs_to}
+                kind: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$', default: belongs_to}
       responses:
         '200':
           description: 新增的关系
@@ -229,6 +256,177 @@ paths:
                   - properties:
                       data: {$ref: '#/components/schemas/SyncBatch'}
         default: *err
+  /api/v1/ci-attribute-defs:
+    parameters: [*project]
+    get:
+      operationId: attrDefs
+      summary: 受控自定义字段定义列表
+      responses:
+        '200':
+          description: 字段定义
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - {properties: {data: {type: array, items: {type: object}}}}
+        default: *err
+    post:
+      parameters:
+        - &writeHeader2 {in: header, name: X-Ark-Request, required: true, schema: {type: string, enum: ['1']}}
+      operationId: createAttrDef
+      summary: 新增或更新受控自定义字段并重建索引
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type_code, key]
+              properties:
+                type_code: {type: string}
+                key: {type: string}
+                label: {type: string}
+                value_type: {type: string, enum: [string, number, enum, tags, date, ref]}
+                enum_values: {type: array, items: {type: string}}
+                required: {type: boolean}
+                searchable: {type: boolean}
+                field_group: {type: string}
+      responses:
+        '200':
+          description: 已保存的字段定义
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - {properties: {data: {type: object}}}
+        default: *err
+  /api/v1/ci-attribute-defs/{id}:
+    parameters: [*id]
+    delete:
+      parameters: [*writeHeader2]
+      operationId: deleteAttrDef
+      summary: 删除受控自定义字段并重建索引
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OK'}
+        default: *err
+  /api/v1/relation-kinds:
+    parameters: [*project]
+    get:
+      operationId: relationKinds
+      summary: 关系类型目录
+      responses:
+        '200':
+          description: 关系类型列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - {properties: {data: {type: array, items: {type: object}}}}
+        default: *err
+    post:
+      parameters: [*writeHeader2]
+      operationId: createRelationKind
+      summary: 新增关系类型
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string}
+                name: {type: string}
+                src_type: {type: string}
+                dst_type: {type: string}
+                max_parents: {type: integer}
+      responses:
+        '200':
+          description: 已保存的关系类型
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - {properties: {data: {type: object}}}
+        default: *err
+  /api/v1/subscriptions:
+    parameters: [*project]
+    get:
+      operationId: subscriptions
+      summary: 资产变更订阅列表
+      responses:
+        '200':
+          description: 订阅列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - {properties: {data: {type: array, items: {type: object}}}}
+        default: *err
+    post:
+      parameters: [*writeHeader2]
+      operationId: createSubscription
+      summary: 新增资产变更订阅（webhook）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, url]
+              properties:
+                name: {type: string}
+                url: {type: string}
+                event_types: {type: string, description: '逗号分隔：create,update,relation_add,relation_remove'}
+                type_filter: {type: string}
+                secret: {type: string}
+      responses:
+        '200':
+          description: 已保存的订阅
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - {properties: {data: {type: object}}}
+        default: *err
+  /api/v1/subscriptions/{id}:
+    parameters: [*id]
+    delete:
+      parameters: [*writeHeader2]
+      operationId: deleteSubscription
+      summary: 删除订阅
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OK'}
+        default: *err
+  /api/v1/quality:
+    parameters: [*project]
+    get:
+      operationId: quality
+      summary: 资产数据质量视图
+      responses:
+        '200':
+          description: 质量摘要
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/OK'}
+                  - {properties: {data: {type: object}}}
+        default: *err
 components:
   securitySchemes:
     session: {type: apiKey, in: cookie, name: ark_session, description: 写入时附加 X-Ark-Request 头，值为 1}
@@ -254,7 +452,7 @@ components:
         page: {type: integer}
         page_size: {type: integer}
         total: {type: integer}
-    Type: {type: string, enum: [host, cluster, app, owner]}
+    Type: {type: string, pattern: '^[a-z][a-z0-9_]{0,31}$'}
     Status: {type: string, enum: [active, retired]}
     CIType:
       type: object
@@ -295,7 +493,7 @@ components:
         dst_ci_id: {type: integer}
         src: {$ref: '#/components/schemas/Ref'}
         dst: {$ref: '#/components/schemas/Ref'}
-        kind: {type: string, enum: [belongs_to]}
+        kind: {type: string, description: 关系类型 code（belongs_to/runs_on/depends_on/member_of/owns 或自定义）}
         created_at: {type: string, format: date-time}
     Change:
       type: object
