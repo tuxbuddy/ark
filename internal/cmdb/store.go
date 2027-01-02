@@ -51,6 +51,7 @@ type CI struct {
 	Discovered  bool       `json:"discovered"`
 	FirstSeen   *time.Time `json:"first_seen"`
 	LastSeen    *time.Time `json:"last_seen"`
+	Freshness   string     `gorm:"-" json:"freshness,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	Parents     []Ref      `gorm:"-" json:"parents,omitempty"`

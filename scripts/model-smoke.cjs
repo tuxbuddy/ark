@@ -60,6 +60,51 @@ async function smoke() {
         .click();
     await page.goto(base + "/#/model");
     await expect(at(".demo")).toBeVisible();
+    await expect(at(".quality-summary [data-do=stale]")).toHaveText(
+      "采集超期 1 项",
+    );
+    await doAction("stale");
+    await expect(at("#freshness")).toHaveValue("stale");
+    await expect(at("#results tbody tr")).toHaveCount(1);
+    await expect(at("#results .entity")).toContainText("gateway-01");
+    await expect(at("#results .pill")).toHaveText("在用");
+    await expect(at(".source .overdue")).toBeVisible();
+    await at("#results .entity").click();
+    await expect(at("#drawer")).toContainText("采集超期（超过两个同步周期）");
+    await at("#drawer [data-do=close]").click();
+    for (const width of [1440, 820, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(at("#freshness")).toBeInViewport();
+      await expect(at("#status")).toBeInViewport();
+      if (width <= 390)
+        await expect(at(".mobile-source .overdue")).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+      if (process.env.ARK_SCREEN)
+        await page.screenshot({
+          path: process.env.ARK_SCREEN + "-age-" + width + ".png",
+          fullPage: true,
+        });
+    }
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await at("#status").selectOption("retired");
+    await expect(at("#results")).toContainText("暂无符合筛选条件的资产");
+    await at("#freshness").selectOption("fresh");
+    await expect(at("#results .pill")).toHaveText("已退役");
+    await at("#status").selectOption("");
+    await expect(at("#results footer")).toContainText("共 23 条");
+    await at("#freshness").selectOption("manual");
+    await expect(at("#results footer")).toContainText("共 15 条");
+    await at("#search").fill("订单中心");
+    await expect(at("#results footer")).toContainText("共 1 条");
+    await at('nav [href="#/model"]').click();
+    await doAction("stale");
+    await expect(at("#search")).toHaveValue("");
+    await expect(at("#results .entity")).toContainText("gateway-01");
+    await at("#freshness").selectOption("");
+    await expect(at("#results footer")).toContainText("共 39 条");
+    await at('nav [href="#/model"]').click();
     await at("#mt-code").fill("service");
     await at("#mt-name").fill("业务服务 <v1>");
     await doAction("mtype");
@@ -157,7 +202,7 @@ async function smoke() {
     expect(JSON.stringify(received)).not.toContain("财务");
     expect(errors).toEqual([]);
     console.log(
-      "PASS / 6 field types, edits, search, relationships, export, mobile, webhook",
+      "PASS / freshness, 6 field types, edits, search, relationships, export, mobile, webhook",
       received.map((x) => x.event),
     );
   } catch (err) {

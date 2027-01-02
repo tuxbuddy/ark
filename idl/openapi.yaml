@@ -56,6 +56,7 @@ paths:
         - {in: query, name: type, schema: {$ref: '#/components/schemas/Type'}}
         - {in: query, name: status, schema: {$ref: '#/components/schemas/Status'}}
         - {in: query, name: q, description: 名称或 IP 前缀, schema: {type: string}}
+        - {in: query, name: freshness, description: 按服务器的两个同步周期筛选。fresh 为近期采集，stale 为超期或缺少采集时间，manual 为手工录入。省略时包含全部。, schema: {$ref: '#/components/schemas/Freshness'}}
         - {in: query, name: unassigned, description: 仅在用且无归属的主机, schema: {type: boolean}}
         - {in: query, name: attr_key, description: 受控自定义字段 key（与 attr_value 搭配的精确筛选）, schema: {type: string}}
         - {in: query, name: attr_value, description: 受控自定义字段值, schema: {type: string}}
@@ -474,6 +475,10 @@ components:
         id: {type: integer}
         name: {type: string}
         type: {$ref: '#/components/schemas/Type'}
+    Freshness:
+      type: string
+      enum: [fresh, stale, manual]
+      description: 资产列表与详情中的采集时效，独立于资产状态和运行健康。
     CI:
       allOf:
         - {$ref: '#/components/schemas/Ref'}
@@ -482,6 +487,7 @@ components:
             discovered: {type: boolean}
             first_seen: {type: string, format: date-time, nullable: true}
             last_seen: {type: string, format: date-time, nullable: true}
+            freshness: {$ref: '#/components/schemas/Freshness'}
             created_at: {type: string, format: date-time}
             updated_at: {type: string, format: date-time}
             parents: {type: array, items: {$ref: '#/components/schemas/Ref'}}

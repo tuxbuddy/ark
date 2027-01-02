@@ -180,10 +180,11 @@ func (a api) list(ctx context.Context, c *app.RequestContext, _ uint) (any, erro
 		return nil, cmdb.Bad("无效的未归属筛选")
 	}
 	return a.store.List(ctx, cmdb.Filter{Type: c.Query("type"), Status: c.Query("status"), Q: c.Query("q"), Unassigned: unassigned,
-		AttrKey: c.Query("attr_key"), AttrValue: c.Query("attr_value")}, p, n)
+		AttrKey: c.Query("attr_key"), AttrValue: c.Query("attr_value"),
+		Freshness: c.Query("freshness"), MaxAge: a.maxAge}, p, n)
 }
 func (a api) detail(ctx context.Context, _ *app.RequestContext, id uint) (any, error) {
-	return a.store.Detail(ctx, id)
+	return a.store.DetailSince(ctx, id, a.maxAge)
 }
 func (a api) create(ctx context.Context, c *app.RequestContext, _ uint) (any, error) {
 	var in cmdb.Create

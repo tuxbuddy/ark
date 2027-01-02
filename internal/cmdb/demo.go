@@ -14,7 +14,13 @@ func (s *Store) SeedDemo(ctx context.Context) error {
 		hosts = append(hosts, Host{ID: uint64(i + 1), Hostname: fmt.Sprintf("%s-%02d", role, i/8+1), IP: fmt.Sprintf("192.0.2.%d", 11+i),
 			OS: []string{"Ubuntu 24.04", "Rocky Linux 9", "Debian 12"}[i%3], Arch: "x86_64", Kernel: []string{"6.8.0-51", "5.14.0-503", "6.1.0-28"}[i%3], CPU: 8 << (i % 3), Memory: 16777216 << (i % 3), AgentVersion: "1.8.2", Heartbeat: time.Now().Unix() - int64(16+i)})
 	}
+	// Leave one active host with an old observation for the quality drill-down.
+	earlier := time.Now().UTC().Add(-time.Hour)
+	hosts[0].Heartbeat = earlier.Unix() - 20
 	if _, err := s.Import(ctx, hosts, "manage-service"); err != nil {
+		return err
+	}
+	if err := s.db.WithContext(ctx).Model(&CI{}).Where("ip = ?", hosts[0].IP).UpdateColumns(map[string]any{"first_seen": earlier, "last_seen": earlier}).Error; err != nil {
 		return err
 	}
 	create := func(typ, name string, attrs Attrs) (uint, error) {

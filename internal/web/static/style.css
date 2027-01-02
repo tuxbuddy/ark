@@ -377,6 +377,44 @@ select:focus {
   padding: 0 22px;
   gap: 15px;
 }
+.inventory .toolbar {
+  height: auto;
+  min-height: 71px;
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.inventory .toolbar .tabs {
+  max-width: 100%;
+  min-height: 54px;
+  height: auto;
+  align-self: stretch;
+  overflow-x: auto;
+}
+.inventory .toolbar .tabs button {
+  height: auto;
+  align-self: stretch;
+}
+.inventory .toolbar .tools {
+  padding-block: 12px;
+}
+.age-hint {
+  margin: 0;
+  padding: 12px 22px;
+  color: #835112;
+  background: #fffaec;
+  font-size: 13px;
+}
+.overdue {
+  color: #9b5204;
+  font-weight: 600;
+}
+.mobile-source {
+  display: none;
+}
+.quality-summary .link {
+  display: inline-flex;
+  font-size: inherit;
+}
 .tabs small {
   font-size: 12px;
   font-weight: 500;
@@ -965,7 +1003,8 @@ aside {
     order: 3;
     width: 100%;
     height: 50px;
-    gap: 24px;
+    gap: 12px;
+    justify-content: space-between;
   }
   nav a {
     font-size: 13px;
@@ -1018,6 +1057,9 @@ aside {
   }
   .tabs {
     gap: 17px;
+  }
+  .inventory .toolbar .tools {
+    padding: 12px 0 0;
   }
   .toolbar .tabs {
     height: 48px;
@@ -1083,12 +1125,40 @@ aside {
   border: 0;
   pointer-events: none;
 }
+@media (max-width: 375px) {
+  nav svg {
+    display: none;
+  }
+  .inventory footer .tools {
+    flex-wrap: wrap;
+  }
+}
 @media (max-width: 650px) {
   .manage-link span {
     display: none;
   }
   #account {
     gap: 4px;
+  }
+  .inventory .toolbar .tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .inventory .toolbar .search {
+    grid-column: 1 / -1;
+  }
+  .inventory .toolbar select {
+    width: 100%;
+    padding-inline: 30px 22px;
+  }
+  .mobile-source {
+    display: block;
+    font-size: 12px;
+    margin-top: 2px;
+    color: var(--text);
+  }
+  .age-hint {
+    padding-inline: 12px;
   }
   .inventory table {
     table-layout: fixed;
