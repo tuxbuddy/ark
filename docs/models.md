@@ -30,6 +30,20 @@
 
 第一次读取到数据时注册 `k8s_node`、`k8s_pod` 采集模型，使用 `runs_on` 链接主机、节点与 Pod，托管关系可按原同步批次撤回。可见范围跟随主机的实时授权。停止上报不会删除资产或推断 Pod 就绪，请同时查看最近采集时间。
 
+### 节点标识
+
+「K8s 节点记录」统计采集记录。即使没有配置 Node API，Manage 也能用主机标识关联 Pod。因此不能用这项总数判断已加入集群的节点数或就绪数。在「模型与订阅」点击对应的统计值，可在当前部门查看明细，再按采集时效、资产状态等条件筛选。
+
+列表与详情在自动同步的节点记录上返回 `node_identity`。`GET /api/v1/quality` 的 `node_identities` 统计同一权限范围内在用和已退役的记录。可用 `GET /api/v1/cis?type=k8s_node&node_identity=host_reference&freshness=stale` 排查长期未采集的主机标识。
+
+| 标识来源 | 接口值 | 判断依据 |
+| --- | --- | --- |
+| 节点 UID | `node_uid` | Manage 提供节点 UID |
+| 主机标识 | `host_reference` | 上游缺少节点 UID，用 `k8snode-` 加上该主机的 UUID 关联 |
+| 标识待核实 | `unknown` | 标识缺失、类型错误或保留前缀后的主机标识不匹配 |
+
+标识来源按已有元数据计算，不改写历史标识、采集时间或关联。主机心跳与 Kubernetes 采集各自更新。排查超期记录时先核对采集端的运行时支持、上报时间和 Node API 配置。
+
 ## 验证
 
 执行 `go test ./...`。MySQL 测试只使用新建空库，分别指定 `ARK_TEST_MYSQL_DSN` 和 `ARK_TEST_DEPARTMENT_MYSQL_DSN`。安装 `@playwright/test` 和 Chromium 后，在仓库根目录执行 `go build -o ./ark ./cmd/ark` 和 `node scripts/model-smoke.cjs ./ark`。该检查仅启动内存演示实例和本机回调接收端。可用 `BROWSER_CHANNEL=chrome` 选择本机 Chrome。

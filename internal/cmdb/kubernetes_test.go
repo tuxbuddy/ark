@@ -18,6 +18,9 @@ func TestKubernetesInventory(t *testing.T) {
 		hosts = append(hosts, Host{ID: id, UUID: uuid, ProjectID: 1, ClusterID: 10, Hostname: uuid})
 		grants = append(grants, HostGrant{fmt.Sprint(id), uuid, "10"})
 		node := KubernetesItem{AgentID: id, HostUUID: uuid, ProjectID: 1, ClusterID: 10, Kind: "k8s_node", Name: uuid, UID: "uid-" + uuid, ReportedAt: now}
+		if id == 2 {
+			node.UID = nodeBridgePrefix + uuid
+		}
 		pod := node
 		pod.Kind, pod.Name, pod.Namespace, pod.UID = "k8s_pod", "workload", "dev", "pod-"+uuid
 		inv.Kubernetes = append(inv.Kubernetes, pod, node)
@@ -50,6 +53,33 @@ func TestKubernetesInventory(t *testing.T) {
 		if page.Total != 0 {
 			t.Fatal("leaked observation after host grant lost")
 		}
+	}
+	quality, err := s.QualitySince(admin, 0)
+	must(t, err)
+	if quality.NodeIdentities[nodeUID] != 9 || quality.NodeIdentities[nodeHostRef] != 1 {
+		t.Fatal(quality)
+	}
+	bridges, err := s.List(admin, Filter{NodeIdentity: nodeHostRef}, 1, 1)
+	must(t, err)
+	if bridges.Total != 1 || bridges.List[0].Attributes["manage_k8s_uid"] != "k8snode-node-2" {
+		t.Fatal(bridges)
+	}
+	bridge, err := s.Detail(admin, bridges.List[0].ID)
+	must(t, err)
+	var podOnNode, nodeOnHost bool
+	for _, edge := range bridge.Relations {
+		if edge.Kind != "runs_on" {
+			continue
+		}
+		if edge.Src.Type == "k8s_pod" && edge.Dst.ID == bridge.ID {
+			podOnNode = true
+		}
+		if edge.Dst.Type == "host" && edge.Src.ID == bridge.ID {
+			nodeOnHost = true
+		}
+	}
+	if bridge.NodeIdentity != nodeHostRef || !podOnNode || !nodeOnHost || len(bridge.Relations) != 2 {
+		t.Fatal(bridge)
 	}
 	stale, err := s.List(admin, Filter{Freshness: "stale"}, 1, 10)
 	must(t, err)

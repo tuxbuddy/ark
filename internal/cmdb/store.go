@@ -39,22 +39,23 @@ func (CIType) TableName() string { return "ci_type" }
 
 type Attrs map[string]any
 type CI struct {
-	ID          uint       `json:"id"`
-	TypeID      uint       `gorm:"not null;uniqueIndex:ux_type_name" json:"-"`
-	Model       CIType     `gorm:"foreignKey:TypeID" json:"-"`
-	Type        string     `gorm:"-" json:"type"`
-	Name        string     `gorm:"size:191;not null;uniqueIndex:ux_type_name" json:"name"`
-	Attributes  Attrs      `gorm:"serializer:json;type:json;not null" json:"attributes"`
-	IP          string     `gorm:"size:64;index" json:"-"`
-	ExternalKey *string    `gorm:"size:255;uniqueIndex" json:"-"`
-	Status      string     `gorm:"size:16;not null;index" json:"status"`
-	Discovered  bool       `json:"discovered"`
-	FirstSeen   *time.Time `json:"first_seen"`
-	LastSeen    *time.Time `json:"last_seen"`
-	Freshness   string     `gorm:"-" json:"freshness,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	Parents     []Ref      `gorm:"-" json:"parents,omitempty"`
+	ID           uint       `json:"id"`
+	TypeID       uint       `gorm:"not null;uniqueIndex:ux_type_name" json:"-"`
+	Model        CIType     `gorm:"foreignKey:TypeID" json:"-"`
+	Type         string     `gorm:"-" json:"type"`
+	Name         string     `gorm:"size:191;not null;uniqueIndex:ux_type_name" json:"name"`
+	Attributes   Attrs      `gorm:"serializer:json;type:json;not null" json:"attributes"`
+	IP           string     `gorm:"size:64;index" json:"-"`
+	ExternalKey  *string    `gorm:"size:255;uniqueIndex" json:"-"`
+	Status       string     `gorm:"size:16;not null;index" json:"status"`
+	Discovered   bool       `json:"discovered"`
+	FirstSeen    *time.Time `json:"first_seen"`
+	LastSeen     *time.Time `json:"last_seen"`
+	Freshness    string     `gorm:"-" json:"freshness,omitempty"`
+	NodeIdentity string     `gorm:"-" json:"node_identity,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	Parents      []Ref      `gorm:"-" json:"parents,omitempty"`
 }
 
 func (CI) TableName() string { return "ci" }

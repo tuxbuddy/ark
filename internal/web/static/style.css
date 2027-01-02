@@ -1282,6 +1282,23 @@ aside {
 .custom-type { --color: #1e83a7; --soft: #e5f8ff; }
 .card span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card { min-width: 0; }
+.card.custom-type { container-type: inline-size; }
+@container (max-width: 195px) {
+  .card.custom-type .art {
+    top: 51%;
+    height: 43%;
+    width: 35%;
+  }
+}
+@media (max-width: 360px) {
+  .inventory .toolbar .tabs {
+    gap: 8px;
+  }
+  .inventory .toolbar .tabs button {
+    gap: 2px;
+    font-size: 12px;
+  }
+}
 .model-cards .card { display: flex; justify-content: center; }
 .model-panel { margin-bottom: 20px; }
 .model-panel .toolbar { padding: 16px 22px; flex-wrap: wrap; gap: 8px; }

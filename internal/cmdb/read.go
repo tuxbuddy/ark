@@ -14,6 +14,7 @@ type Filter struct {
 	AttrKey         string
 	AttrValue       string
 	Freshness       string
+	NodeIdentity    string
 	MaxAge          time.Duration
 }
 type Page[T any] struct {
@@ -72,6 +73,10 @@ func (s *Store) list(db *gorm.DB, f Filter, page, size int) (Page[CI], error) {
 	if err != nil {
 		return p, err
 	}
+	q, err = s.filterNodeIdentity(q, f)
+	if err != nil {
+		return p, err
+	}
 	if f.Type != "" {
 		t, ok := s.typeByCode(f.Type)
 		if !ok {
@@ -107,6 +112,7 @@ func (s *Store) list(db *gorm.DB, f Filter, page, size int) (Page[CI], error) {
 		c := &p.List[i]
 		c.Freshness = c.freshnessAt(cutoff)
 		c.Type = s.codeByID(c.TypeID)
+		c.NodeIdentity = c.nodeIdentity()
 		ids = append(ids, c.ID)
 		loc[c.ID] = c
 	}
@@ -140,6 +146,7 @@ func (s *Store) DetailSince(ctx context.Context, id uint, maxAge time.Duration) 
 		}
 		d.CI = c
 		d.Freshness = c.freshnessAt(collectionCutoff(maxAge))
+		d.NodeIdentity = c.nodeIdentity()
 		if e = s.visibleRelations(tx).Where("(src_ci_id = ? OR dst_ci_id = ?)", id, id).Preload("Source", brief).Preload("Target", brief).Order("id").Find(&d.Relations).Error; e != nil {
 			return e
 		}

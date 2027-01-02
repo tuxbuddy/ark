@@ -56,6 +56,7 @@ paths:
         - {in: query, name: type, schema: {$ref: '#/components/schemas/Type'}}
         - {in: query, name: status, schema: {$ref: '#/components/schemas/Status'}}
         - {in: query, name: q, description: 名称或 IP 前缀, schema: {type: string}}
+        - {in: query, name: node_identity, description: 仅筛选自动同步的 Kubernetes 节点记录，保留当前部门范围，不能与其他资产类型或未归属主机筛选组合。, schema: {$ref: '#/components/schemas/NodeIdentity'}}
         - {in: query, name: freshness, description: 按服务器的两个同步周期筛选。fresh 为近期采集，stale 为超期或缺少采集时间，manual 为手工录入。省略时包含全部。, schema: {$ref: '#/components/schemas/Freshness'}}
         - {in: query, name: unassigned, description: 仅在用且无归属的主机, schema: {type: boolean}}
         - {in: query, name: attr_key, description: 受控自定义字段 key（与 attr_value 搭配的精确筛选）, schema: {type: string}}
@@ -426,7 +427,17 @@ paths:
               schema:
                 allOf:
                   - {$ref: '#/components/schemas/OK'}
-                  - {properties: {data: {type: object}}}
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          node_identities:
+                            type: object
+                            description: 当前可见的同步节点记录按标识来源统计，包括在用及已退役记录。
+                            properties:
+                              node_uid: {type: integer, minimum: 0}
+                              host_reference: {type: integer, minimum: 0}
+                              unknown: {type: integer, minimum: 0}
         default: *err
 components:
   securitySchemes:
@@ -475,6 +486,10 @@ components:
         id: {type: integer}
         name: {type: string}
         type: {$ref: '#/components/schemas/Type'}
+    NodeIdentity:
+      type: string
+      enum: [node_uid, host_reference, unknown]
+      description: node_uid 表示上游提供了节点 UID，host_reference 表示以主机标识关联，unknown 表示标识缺失或不一致。均不代表节点就绪。
     Freshness:
       type: string
       enum: [fresh, stale, manual]
@@ -488,6 +503,7 @@ components:
             first_seen: {type: string, format: date-time, nullable: true}
             last_seen: {type: string, format: date-time, nullable: true}
             freshness: {$ref: '#/components/schemas/Freshness'}
+            node_identity: {$ref: '#/components/schemas/NodeIdentity'}
             created_at: {type: string, format: date-time}
             updated_at: {type: string, format: date-time}
             parents: {type: array, items: {$ref: '#/components/schemas/Ref'}}
