@@ -52,6 +52,9 @@
                 "nullable": true,
                 "type": "string"
               },
+              "node_identity": {
+                "$ref": "#/components/schemas/NodeIdentity"
+              },
               "parents": {
                 "items": {
                   "$ref": "#/components/schemas/Ref"
@@ -147,6 +150,15 @@
           "fresh",
           "stale",
           "manual"
+        ],
+        "type": "string"
+      },
+      "NodeIdentity": {
+        "description": "node_uid 表示上游提供了节点 UID，host_reference 表示以主机标识关联，unknown 表示标识缺失或不一致。均不代表节点就绪。",
+        "enum": [
+          "node_uid",
+          "host_reference",
+          "unknown"
         ],
         "type": "string"
       },
@@ -712,6 +724,14 @@
             }
           },
           {
+            "description": "仅筛选自动同步的 Kubernetes 节点记录，保留当前部门范围，不能与其他资产类型或未归属主机筛选组合。",
+            "in": "query",
+            "name": "node_identity",
+            "schema": {
+              "$ref": "#/components/schemas/NodeIdentity"
+            }
+          },
+          {
             "description": "按服务器的两个同步周期筛选。fresh 为近期采集，stale 为超期或缺少采集时间，manual 为手工录入。省略时包含全部。",
             "in": "query",
             "name": "freshness",
@@ -1180,6 +1200,26 @@
                     {
                       "properties": {
                         "data": {
+                          "properties": {
+                            "node_identities": {
+                              "description": "当前可见的同步节点记录按标识来源统计，包括在用及已退役记录。",
+                              "properties": {
+                                "host_reference": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "node_uid": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "unknown": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
                           "type": "object"
                         }
                       }

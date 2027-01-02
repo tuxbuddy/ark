@@ -11,13 +11,19 @@ func (s *Store) SeedDemo(ctx context.Context) error {
 	var hosts []Host
 	for i := range 24 {
 		role := []string{"gateway", "compute", "mysql", "redis", "worker", "storage", "ingress", "monitor"}[i%8]
-		hosts = append(hosts, Host{ID: uint64(i + 1), Hostname: fmt.Sprintf("%s-%02d", role, i/8+1), IP: fmt.Sprintf("192.0.2.%d", 11+i),
+		hosts = append(hosts, Host{ID: uint64(i + 1), UUID: fmt.Sprintf("demo-host-%02d", i+1), ProjectID: 1, Hostname: fmt.Sprintf("%s-%02d", role, i/8+1), IP: fmt.Sprintf("192.0.2.%d", 11+i),
 			OS: []string{"Ubuntu 24.04", "Rocky Linux 9", "Debian 12"}[i%3], Arch: "x86_64", Kernel: []string{"6.8.0-51", "5.14.0-503", "6.1.0-28"}[i%3], CPU: 8 << (i % 3), Memory: 16777216 << (i % 3), AgentVersion: "1.8.2", Heartbeat: time.Now().Unix() - int64(16+i)})
 	}
 	// Leave one active host with an old observation for the quality drill-down.
 	earlier := time.Now().UTC().Add(-time.Hour)
 	hosts[0].Heartbeat = earlier.Unix() - 20
-	if _, err := s.Import(ctx, hosts, "manage-service"); err != nil {
+	// Demonstrate the difference between a host reference and a node UID.
+	inv := &Inventory{Source: "demo", Projects: map[uint64]string{1: "演示部门"}}
+	for i, uid := range []string{nodeBridgePrefix + hosts[1].UUID, "demo-node-uid-03"} {
+		h := hosts[i+1]
+		inv.Kubernetes = append(inv.Kubernetes, KubernetesItem{Kind: "k8s_node", AgentID: h.ID, HostUUID: h.UUID, ProjectID: h.ProjectID, Name: h.Hostname, UID: uid, ReportedAt: time.Now().UTC()})
+	}
+	if _, err := s.ImportInventory(ctx, hosts, "manage-service", inv); err != nil {
 		return err
 	}
 	if err := s.db.WithContext(ctx).Model(&CI{}).Where("ip = ?", hosts[0].IP).UpdateColumns(map[string]any{"first_seen": earlier, "last_seen": earlier}).Error; err != nil {

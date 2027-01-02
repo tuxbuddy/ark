@@ -495,6 +495,7 @@ func enqueueRelationEvent(tx *gorm.DB, event string, r Relation) error {
 type Quality struct {
 	Orphans         int64            `json:"isolated_cis"`
 	Stale           int64            `json:"stale_discovered"`
+	NodeIdentities  map[string]int64 `json:"node_identities"`
 	RequiredTotal   int64            `json:"required_total"`
 	TotalCIs        int64            `json:"total_cis"`
 	ByType          map[string]int64 `json:"by_type"`
@@ -519,7 +520,10 @@ func (s *Store) QualitySince(ctx context.Context, maxAge time.Duration) (*Qualit
 	for i := range cis {
 		cis[i].Type = s.codeByID(cis[i].TypeID)
 	}
-	out := &Quality{ByType: map[string]int64{}, MissingRequired: map[string]int64{}}
+	out := &Quality{
+		ByType: map[string]int64{}, MissingRequired: map[string]int64{},
+		NodeIdentities: map[string]int64{nodeUID: 0, nodeHostRef: 0, nodeUnknown: 0},
+	}
 	var edges []Relation
 	if err := s.visibleRelations(s.db.WithContext(ctx)).Select("src_ci_id,dst_ci_id,kind").Find(&edges).Error; err != nil {
 		return nil, err
@@ -552,6 +556,9 @@ func (s *Store) QualitySince(ctx context.Context, maxAge time.Duration) (*Qualit
 		}
 		out.RequiredTotal += int64(len(reqByType[c.Type]))
 		out.ByType[c.Type]++
+		if id := c.nodeIdentity(); id != "" {
+			out.NodeIdentities[id]++
+		}
 		if c.Type == "host" && c.Status == "active" && !hasOut[c.ID] {
 			out.UnassignedHosts++
 		}

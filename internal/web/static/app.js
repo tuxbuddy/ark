@@ -127,11 +127,33 @@ const emptyFilter = () => ({
   type: "",
   status: "",
   freshness: "",
+  node_identity: "",
   q: "",
   pool: false,
   key: "",
   value: "",
 });
+const nodeIdentities = {
+  node_uid: "节点 UID",
+  host_reference: "主机标识",
+  unknown: "标识待核实",
+};
+function nodeLabel(c) {
+  if (c.type !== "k8s_node" || !c.discovered) return "";
+  return Object.hasOwn(nodeIdentities, c.node_identity)
+    ? nodeIdentities[c.node_identity]
+    : nodeIdentities.unknown;
+}
+function nodeSource(c) {
+  if (!nodeLabel(c)) return "";
+  const description =
+    c.node_identity === "host_reference"
+      ? "主机标识（上游未提供节点 UID）"
+      : c.node_identity === "node_uid"
+        ? "节点 UID（由上游上报）"
+        : "标识待核实（缺失或不一致）";
+  return `<dt>标识来源</dt><dd>${description}</dd>`;
+}
 const freshness = {
   fresh: "近期采集",
   stale: "采集超期",
@@ -391,8 +413,13 @@ async function refresh() {
     api("relation-kinds"),
   ]);
   if (seq !== viewSeq) return;
-  types = models;
-  labels = Object.fromEntries(models.map((t) => [t.code, t.name]));
+  types = models.map((t) => {
+    if (!t.auto_sync) return t;
+    if (t.code === "k8s_node") return { ...t, name: "K8s 节点记录" };
+    if (t.code === "k8s_pod") return { ...t, name: "K8s Pod" };
+    return t;
+  });
+  labels = Object.fromEntries(types.map((t) => [t.code, t.name]));
   definitions = defs || [];
   kinds = relations || [];
   sync = state;
@@ -400,6 +427,10 @@ async function refresh() {
   if (section === "model") return modelPage(seq);
   if (section === "graph") return graph(seq);
   if (section === "history") return historyPage(seq);
+  const showIdentity =
+    filter.type === "k8s_node" &&
+    types.some((t) => t.code === filter.type && t.auto_sync);
+  if (!showIdentity) filter.node_identity = "";
   const searchable = defsFor(filter.pool ? "host" : filter.type).filter(
     (d) => d.searchable,
   );
@@ -419,6 +450,7 @@ async function refresh() {
  <div class="tools"><label class="search">${icon("search", 17)}<input id="search" type="search" aria-label="搜索资产" placeholder="搜索资产名称或 IP" value="${esc(filter.q)}"></label>
  <label class="select">${icon("sync", 16)}<select id="freshness" aria-label="筛选采集时效">${select({ "": "全部时效", ...freshness }, filter.freshness)}</select>${icon("down", 14)}</label>
  <label class="select">${icon("filter", 17)}<select id="status" aria-label="筛选状态" ${filter.pool ? "disabled" : ""}>${select({ "": "全部状态", active: "在用", retired: "已退役" }, filter.status)}</select>${icon("down", 14)}</label></div></div>
+ ${showIdentity ? `<div class="field-filter"><label for="node_identity">标识来源</label><select id="node_identity">${select({ "": "全部节点记录", ...nodeIdentities }, filter.node_identity)}</select><span class="muted">主机标识用于关联 Pod，无法据此确认主机已加入集群。</span></div>` : ""}
  ${
    searchable.length
      ? `<div class="field-filter"><label for="attr-key">字段筛选</label><select id="attr-key">${select({ "": "选择字段", ...Object.fromEntries(searchable.map((d) => [d.key, d.label])) }, filter.key)}</select>
@@ -443,6 +475,10 @@ function pager(p) {
 }
 function info(c) {
   const a = c.attributes;
+  const source = nodeLabel(c);
+  if (source) return source;
+  if (c.type === "k8s_pod" && c.discovered)
+    return esc(a.manage_k8s_namespace || "—");
   if (c.type === "host")
     return `<span class="ip">${esc(a.ip || "—")}</span> <span class="os">${esc(a.os)}</span>`;
   return esc(
@@ -460,6 +496,7 @@ async function list() {
     type: filter.type,
     status: filter.status,
     freshness: filter.freshness,
+    node_identity: filter.node_identity,
     q: filter.q,
     unassigned: filter.pool,
     page,
@@ -562,16 +599,23 @@ async function detail(id, tab = "info") {
   let body = "";
   if (tab === "info") {
     const attrs = { ...c.attributes };
+    const fieldLabels = nodeLabel(c)
+      ? {
+          ...fields,
+          manage_k8s_uid:
+            c.node_identity === "node_uid" ? "节点 UID" : "来源标识",
+        }
+      : fields;
     body = `<h3>资产属性</h3><dl>${
       Object.entries(attrs)
         .map(
           ([k, v]) =>
-            `<dt>${esc(Object.hasOwn(fields, k) ? fields[k] : defsFor(c.type).find((d) => d.key === k)?.label || k)}</dt><dd>${esc(display(k, v))}</dd>`,
+            `<dt>${esc(Object.hasOwn(fieldLabels, k) ? fieldLabels[k] : defsFor(c.type).find((d) => d.key === k)?.label || k)}</dt><dd>${esc(display(k, v))}</dd>`,
         )
         .join("") || "<dt>暂无属性</dt>"
     }</dl>
  <h3>来源信息</h3><dl><dt>资产编号</dt><dd>CI-${c.id}</dd><dt>数据来源</dt><dd>${c.discovered ? "Manage 自动同步" : "手工录入"}</dd>
- <dt>创建时间</dt><dd>${date(c.created_at)}</dd><dt>更新时间</dt><dd>${date(c.updated_at)}</dd>${c.discovered ? `<dt>最近采集</dt><dd>${date(c.last_seen)}</dd><dt>采集时效</dt><dd>${collectionLabel(c)}${c.freshness === "stale" ? (c.last_seen ? "（超过两个同步周期）" : "（暂无采集时间）") : ""}</dd>` : ""}</dl>`;
+ ${nodeSource(c)}<dt>创建时间</dt><dd>${date(c.created_at)}</dd><dt>更新时间</dt><dd>${date(c.updated_at)}</dd>${c.discovered ? `<dt>最近采集</dt><dd>${date(c.last_seen)}</dd><dt>采集时效</dt><dd>${collectionLabel(c)}${c.freshness === "stale" ? (c.last_seen ? "（超过两个同步周期）" : "（暂无采集时间）") : ""}</dd>` : ""}</dl>`;
   } else if (tab === "relations") {
     body = `${btn("addlink", icon("add") + "添加关系", c.id, "secondary")}${relationRows(c, false)}${relationRows(c, true)}`;
   } else {
@@ -848,7 +892,7 @@ function node(r, center = false, kind = "") {
   return btn(
     center ? "detail" : "focus",
     badge(r.type) +
-      `<span><b>${esc(r.name)}</b><small>${kind ? esc(kindLabel(kind)) + " · " : ""}${esc(labels[r.type])}</small></span>`,
+      `<span><b>${esc(r.name)}</b><small>${kind ? esc(kindLabel(kind)) + " · " : ""}${esc(labels[r.type])}${nodeLabel(r) ? " · " + nodeLabel(r) : ""}</small></span>`,
     r.id,
     "node" + (center ? " focus" : ""),
   );
@@ -941,6 +985,7 @@ async function graph(seq) {
         id: c.id,
         name: c.name,
         type: c.type,
+        ...(c.node_identity ? { node_identity: c.node_identity } : {}),
         relations: edges.map(({ src, dst, kind }) => ({ src, dst, kind })),
       };
       downloadGraph(
@@ -1118,6 +1163,10 @@ document.addEventListener(
       case "close":
         b.closest("dialog").close();
         break;
+      case "node-identity":
+        filter = { ...emptyFilter(), type: "k8s_node", node_identity: k };
+        location.hash = "#/assets";
+        break;
       case "stale":
         filter = { ...emptyFilter(), freshness: "stale" };
         location.hash = "#/assets";
@@ -1129,6 +1178,7 @@ document.addEventListener(
           ...filter,
           type: action === "type" && filter.type !== k ? k : "",
           pool: action === "pool",
+          node_identity: "",
           key: "",
           value: "",
           status: action === "pool" ? "" : filter.status,
@@ -1231,7 +1281,7 @@ document.addEventListener(
       field.focus();
       await list();
     }
-    if (e.target.id === "status" || e.target.id === "freshness") {
+    if (["status", "freshness", "node_identity"].includes(e.target.id)) {
       filter[e.target.id] = e.target.value;
       page = 1;
       await list();
@@ -1299,6 +1349,22 @@ async function modelPage(seq) {
     `<label>${title}<select id="${id}">${options}</select></label>`;
   const checks = (id, title) =>
     `<label class="check"><input id="${id}" type="checkbox">${title}</label>`;
+  const identities = quality.node_identities;
+  const nodeStats =
+    identities && Object.values(identities).some((n) => n > 0)
+      ? `<p class="quality-summary">K8s 节点记录　${Object.entries(
+          nodeIdentities,
+        )
+          .map(([id, label]) =>
+            btn(
+              "node-identity",
+              `${label} ${esc(identities[id] ?? 0)} 项`,
+              id,
+              "link",
+            ),
+          )
+          .join("　·　")}</p>`
+      : "";
   const missing = Object.entries(quality.missing_required || {});
   const totalMissing = missing.reduce((n, [, count]) => n + count, 0);
   const metrics = [
@@ -1310,6 +1376,7 @@ async function modelPage(seq) {
   main.innerHTML = `<div class="page-head"><h1>模型与订阅</h1><div class="actions">${btn("reload", icon("sync", 16) + "刷新", "", "secondary")}</div></div>
   <section class="cards model-cards">${metrics.map(([cls, title, count]) => `<div class="panel card ${cls}"><span>${title}</span><strong>${count}</strong></div>`).join("")}</section>
   <p class="quality-summary">孤立资产 ${quality.isolated_cis} 项　·　${btn("stale", `采集超期 ${quality.stale_discovered} 项`, "", "link")}　·　必填项缺失率 ${quality.required_total ? ((100 * totalMissing) / quality.required_total).toFixed(1) + "%" : "—"}</p>
+  ${nodeStats}
   ${canEdit ? "" : '<p class="hint">数据质量按当前部门统计。模型、字段、关系和变更订阅由超级管理员在全局视图维护。</p>'}
   ${panel(
     "资产模型",

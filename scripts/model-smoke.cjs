@@ -93,7 +93,7 @@ async function smoke() {
     await at("#freshness").selectOption("fresh");
     await expect(at("#results .pill")).toHaveText("已退役");
     await at("#status").selectOption("");
-    await expect(at("#results footer")).toContainText("共 23 条");
+    await expect(at("#results footer")).toContainText("共 25 条");
     await at("#freshness").selectOption("manual");
     await expect(at("#results footer")).toContainText("共 15 条");
     await at("#search").fill("订单中心");
@@ -103,7 +103,85 @@ async function smoke() {
     await expect(at("#search")).toHaveValue("");
     await expect(at("#results .entity")).toContainText("gateway-01");
     await at("#freshness").selectOption("");
-    await expect(at("#results footer")).toContainText("共 39 条");
+    await expect(at("#results footer")).toContainText("共 41 条");
+    await at('nav [href="#/model"]').click();
+    const identityCount = (key) =>
+      at(`.quality-summary [data-do=node-identity][data-id=${key}]`);
+    await expect(identityCount("node_uid")).toHaveText("节点 UID 1 项");
+    await expect(identityCount("unknown")).toHaveText("标识待核实 0 项");
+    await expect(identityCount("host_reference")).toHaveText("主机标识 1 项");
+    await identityCount("host_reference").click();
+    await expect(at("#node_identity")).toHaveValue("host_reference");
+    await expect(at("#freshness")).toHaveValue("");
+    await expect(at("#results tbody tr")).toHaveCount(1);
+    await expect(at("#results .facts")).toHaveText("主机标识");
+    await expect(at("#results .entity")).toContainText("compute-01");
+    await expect(at("[data-do=type][data-id=k8s_node]")).toContainText(
+      "K8s 节点记录",
+    );
+    for (const width of [1440, 820, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await at("#node_identity").scrollIntoViewIfNeeded();
+      await expect(at("#node_identity")).toBeInViewport();
+      await expect(at("#results .facts")).toBeVisible();
+      for (const kind of ["k8s_node", "k8s_pod"]) {
+        const card = at(`[data-do=type][data-id=${kind}]`);
+        const label = await card.locator("span").boundingBox();
+        const art = await card.locator(".art").boundingBox();
+        expect(
+          label.x + label.width <= art.x || label.y + label.height <= art.y,
+        ).toBeTruthy();
+      }
+      await expect(
+        at(".inventory .toolbar .tabs [data-do=pool] small"),
+      ).toBeInViewport();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+      if (process.env.ARK_SCREEN)
+        await page.screenshot({
+          path: process.env.ARK_SCREEN + "-node-" + width + ".png",
+          fullPage: true,
+        });
+    }
+    await at("#results .entity").click();
+    await expect(at("#drawer")).toContainText("主机标识（上游未提供节点 UID）");
+    await expect(at("#drawer")).toContainText("来源标识");
+    await expect(at("#drawer")).toContainText("k8snode-demo-host-02");
+    await at("#drawer [data-do=close]").click();
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await at("#node_identity").selectOption("node_uid");
+    await expect(at("#results .facts")).toHaveText("节点 UID");
+    await at("#results .entity").click();
+    await expect(at("#drawer")).toContainText("节点 UID（由上游上报）");
+    await expect(at("#drawer")).toContainText("demo-node-uid-03");
+    await at("#drawer [data-do=graph]").click();
+    await expect(at(".node.focus")).toContainText("K8s 节点记录 · 节点 UID");
+    const [nodeExport] = await Promise.all([
+      page.waitForEvent("download"),
+      doAction("exportgraph"),
+    ]);
+    const nodeGraph = JSON.parse(
+      require("node:fs").readFileSync(await nodeExport.path(), "utf8"),
+    );
+    expect(nodeGraph.node_identity).toEqual("node_uid");
+    await at('nav [href="#/assets"]').click();
+    await expect(at("#node_identity")).toHaveValue("node_uid");
+    await at("#freshness").selectOption("stale");
+    await expect(at("#results")).toContainText("暂无符合筛选条件的资产");
+    await at("#freshness").selectOption("");
+    await expect(at("#results footer")).toContainText("共 1 条");
+    await at("#node_identity").selectOption("unknown");
+    await expect(at("#results")).toContainText("暂无符合筛选条件的资产");
+    await at("#node_identity").selectOption("");
+    await expect(at("#results footer")).toContainText("共 2 条");
+    await at("#node_identity").selectOption("host_reference");
+    await expect(at("#results footer")).toContainText("共 1 条");
+    await at("[data-do=type][data-id=host]").click();
+    await expect(at("#node_identity")).toHaveCount(0);
+    await expect(at("#results footer")).toContainText("共 24 条");
+    await doAction("all");
+    await expect(at("#results footer")).toContainText("共 41 条");
     await at('nav [href="#/model"]').click();
     await at("#mt-code").fill("service");
     await at("#mt-name").fill("业务服务 <v1>");
@@ -202,7 +280,7 @@ async function smoke() {
     expect(JSON.stringify(received)).not.toContain("财务");
     expect(errors).toEqual([]);
     console.log(
-      "PASS / freshness, 6 field types, edits, search, relationships, export, mobile, webhook",
+      "PASS / node identity, freshness, 6 field types, edits, search, relationships, export, mobile, webhook",
       received.map((x) => x.event),
     );
   } catch (err) {
