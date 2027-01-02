@@ -51,6 +51,7 @@ func TestMySQL(t *testing.T) {
 	peer, _ := anotherStore(t, "mysql", dsn)
 	verifySyncControl(t, s, peer, db)
 	checkDynamicFields(t, s, peer)
+	checkFreshness(t, s, db)
 }
 func checkInventory(t *testing.T, s *Store, db *gorm.DB) {
 	ctx := t.Context()

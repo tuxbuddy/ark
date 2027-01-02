@@ -508,10 +508,7 @@ func (s *Store) QualityView(ctx context.Context) (*Quality, error) {
 	return s.QualitySince(ctx, 10*time.Minute)
 }
 func (s *Store) QualitySince(ctx context.Context, maxAge time.Duration) (*Quality, error) {
-	if maxAge <= 0 {
-		maxAge = 10 * time.Minute
-	}
-	cutoff := time.Now().UTC().Add(-maxAge)
+	cutoff := collectionCutoff(maxAge)
 	var cis []CI
 	if err := s.refreshTypes(s.db.WithContext(ctx)); err != nil {
 		return nil, err
@@ -550,7 +547,7 @@ func (s *Store) QualitySince(ctx context.Context, maxAge time.Duration) (*Qualit
 		if !linked[c.ID] {
 			out.Orphans++
 		}
-		if c.Discovered && (c.LastSeen == nil || c.LastSeen.Before(cutoff)) {
+		if c.freshnessAt(cutoff) == freshnessStale {
 			out.Stale++
 		}
 		out.RequiredTotal += int64(len(reqByType[c.Type]))

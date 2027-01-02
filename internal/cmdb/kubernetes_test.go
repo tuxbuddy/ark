@@ -22,6 +22,7 @@ func TestKubernetesInventory(t *testing.T) {
 		pod.Kind, pod.Name, pod.Namespace, pod.UID = "k8s_pod", "workload", "dev", "pod-"+uuid
 		inv.Kubernetes = append(inv.Kubernetes, pod, node)
 	}
+	inv.Kubernetes[0].ReportedAt = now.Add(-time.Hour)
 	_, err := s.ImportInventory(ctx, hosts, "initial", inv)
 	must(t, err)
 	_, err = s.ImportInventory(ctx, hosts, "repeat", inv)
@@ -50,6 +51,24 @@ func TestKubernetesInventory(t *testing.T) {
 			t.Fatal("leaked observation after host grant lost")
 		}
 	}
+	stale, err := s.List(admin, Filter{Freshness: "stale"}, 1, 10)
+	must(t, err)
+	if stale.Total != 1 || stale.List[0].Type != "k8s_pod" || stale.List[0].Status != "active" {
+		t.Fatal("repeated sync must keep the original observation time", stale)
+	}
+	d, err := s.Detail(admin, stale.List[0].ID)
+	must(t, err)
+	if d.Freshness != "stale" || len(d.Relations) != 1 || d.Relations[0].Kind != "runs_on" {
+		t.Fatal("old observations must keep their relationships", d)
+	}
+	inv.Kubernetes[0].ReportedAt = now
+	_, err = s.ImportInventory(ctx, hosts, "current", inv)
+	must(t, err)
+	d, err = s.Detail(admin, d.ID)
+	must(t, err)
+	if d.Freshness != "fresh" || len(d.Relations) != 1 || d.Status != "active" {
+		t.Fatal("observation did not recover", d)
+	}
 	inv.Kubernetes[0].HostUUID = "invalid"
 	hosts[0].Hostname = "must-rollback"
 	if _, err = s.ImportInventory(ctx, hosts, "bad", inv); err == nil {
@@ -69,7 +88,7 @@ func TestKubernetesInventory(t *testing.T) {
 	must(t, err)
 	p, err = s.List(admin, Filter{Type: "k8s_pod"}, 1, 10)
 	must(t, err)
-	d, err := s.Detail(admin, p.List[0].ID)
+	d, err = s.Detail(admin, p.List[0].ID)
 	must(t, err)
 	if len(d.Relations) != 0 {
 		t.Fatal("stale edges after revert")

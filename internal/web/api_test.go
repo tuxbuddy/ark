@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/hertz/pkg/common/ut"
 	"github.com/tuxbuddy/ark/internal/cmdb"
@@ -13,7 +14,7 @@ import (
 )
 
 func TestAPI(t *testing.T) {
-	cfg := config.Config{Demo: true, Addr: "127.0.0.1:18086"}
+	cfg := config.Config{Demo: true, Addr: "127.0.0.1:18086", Interval: time.Minute}
 	db, err := cmdb.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +55,21 @@ func TestAPI(t *testing.T) {
 	check("POST", "sync", "", 409, "sync_disabled")
 	check("GET", "sync/batches", "", 200, `"total":0`)
 	check("POST", "sync/batches/1/revert", "", 409, "batch_none")
+	check("GET", "cis?freshness=unknown", "", 400, "invalid_request")
+	check("GET", "cis?freshness=manual", "", 200, `"total":2`)
+	check("GET", "cis/1", "", 200, `"freshness":"manual"`)
+	// This observation is recent for the default ten minutes, but older
+	// than two configured one-minute intervals.
+	if _, err = s.Import(t.Context(), []cmdb.Host{{ID: 1, Hostname: "old-host"}}, "sync"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Model(&cmdb.CI{}).Where("discovered = ?", true).UpdateColumn("last_seen", time.Now().UTC().Add(-3*time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("GET", "cis?freshness=fresh", "", 200, `"total":0`)
+	check("GET", "cis?freshness=stale", "", 200, `"name":"old-host"`)
+	check("GET", "cis/3", "", 200, `"freshness":"stale"`)
+	check("GET", "quality", "", 200, `"stale_discovered":1`)
 }
 
 func TestContextServiceBoundary(t *testing.T) {

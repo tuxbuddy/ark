@@ -3,6 +3,7 @@ package cmdb
 import (
 	"context"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -12,6 +13,8 @@ type Filter struct {
 	Unassigned      bool
 	AttrKey         string
 	AttrValue       string
+	Freshness       string
+	MaxAge          time.Duration
 }
 type Page[T any] struct {
 	List  []T   `json:"list"`
@@ -64,7 +67,11 @@ func (s *Store) List(ctx context.Context, f Filter, page, size int) (Page[CI], e
 }
 func (s *Store) list(db *gorm.DB, f Filter, page, size int) (Page[CI], error) {
 	p := Page[CI]{Page: page, Size: size}
-	q := s.visibleCIs(db)
+	cutoff := collectionCutoff(f.MaxAge)
+	q, err := filterFreshness(s.visibleCIs(db), f.Freshness, cutoff)
+	if err != nil {
+		return p, err
+	}
 	if f.Type != "" {
 		t, ok := s.typeByCode(f.Type)
 		if !ok {
@@ -98,6 +105,7 @@ func (s *Store) list(db *gorm.DB, f Filter, page, size int) (Page[CI], error) {
 	var ids []uint
 	for i := range p.List {
 		c := &p.List[i]
+		c.Freshness = c.freshnessAt(cutoff)
 		c.Type = s.codeByID(c.TypeID)
 		ids = append(ids, c.ID)
 		loc[c.ID] = c
@@ -116,7 +124,12 @@ func (s *Store) list(db *gorm.DB, f Filter, page, size int) (Page[CI], error) {
 }
 func brief(q *gorm.DB) *gorm.DB { return q.Select("id", "type_id", "name") }
 
-func (s *Store) Detail(ctx context.Context, id uint) (d Detail, err error) {
+func (s *Store) Detail(ctx context.Context, id uint) (Detail, error) {
+	return s.DetailSince(ctx, id, 0)
+}
+
+// DetailSince uses the same collection window as the inventory and quality view.
+func (s *Store) DetailSince(ctx context.Context, id uint, maxAge time.Duration) (d Detail, err error) {
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := s.refreshTypes(tx); err != nil {
 			return err
@@ -126,6 +139,7 @@ func (s *Store) Detail(ctx context.Context, id uint) (d Detail, err error) {
 			return e
 		}
 		d.CI = c
+		d.Freshness = c.freshnessAt(collectionCutoff(maxAge))
 		if e = s.visibleRelations(tx).Where("(src_ci_id = ? OR dst_ci_id = ?)", id, id).Preload("Source", brief).Preload("Target", brief).Order("id").Find(&d.Relations).Error; e != nil {
 			return e
 		}

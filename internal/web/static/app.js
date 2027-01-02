@@ -123,7 +123,27 @@ let me,
   targetTimer,
   viewSeq = 0,
   detailSeq = 0;
-let filter = { type: "", status: "", q: "", pool: false, key: "", value: "" },
+const emptyFilter = () => ({
+  type: "",
+  status: "",
+  freshness: "",
+  q: "",
+  pool: false,
+  key: "",
+  value: "",
+});
+const freshness = {
+  fresh: "近期采集",
+  stale: "采集超期",
+  manual: "手工录入",
+};
+function collectionLabel(c) {
+  if (!c.discovered) return freshness.manual;
+  if (c.freshness === "stale")
+    return `<span class="overdue">${freshness.stale}</span>`;
+  return c.freshness === "fresh" ? freshness.fresh : "自动同步";
+}
+let filter = emptyFilter(),
   page = 1,
   perPage = 10,
   graphID = 0;
@@ -185,7 +205,7 @@ function resetView() {
   selected = null;
   graphID = 0;
   page = 1;
-  filter = { type: "", status: "", q: "", pool: false, key: "", value: "" };
+  filter = emptyFilter();
 }
 
 function chooseProject(id) {
@@ -397,6 +417,7 @@ async function refresh() {
  ${filter.type ? btn("all", esc(labels[filter.type]) + icon("close", 14), "", "current") : ""}
  ${btn("pool", `未归属主机 <small>${unassigned}</small>`, "", filter.pool ? "current" : "")}</div>
  <div class="tools"><label class="search">${icon("search", 17)}<input id="search" type="search" aria-label="搜索资产" placeholder="搜索资产名称或 IP" value="${esc(filter.q)}"></label>
+ <label class="select">${icon("sync", 16)}<select id="freshness" aria-label="筛选采集时效">${select({ "": "全部时效", ...freshness }, filter.freshness)}</select>${icon("down", 14)}</label>
  <label class="select">${icon("filter", 17)}<select id="status" aria-label="筛选状态" ${filter.pool ? "disabled" : ""}>${select({ "": "全部状态", active: "在用", retired: "已退役" }, filter.status)}</select>${icon("down", 14)}</label></div></div>
  ${
    searchable.length
@@ -438,6 +459,7 @@ async function list() {
   const query = new URLSearchParams({
     type: filter.type,
     status: filter.status,
+    freshness: filter.freshness,
     q: filter.q,
     unassigned: filter.pool,
     page,
@@ -465,17 +487,27 @@ async function list() {
         c,
       ) => `<tr><td>${nameBtn(c)}</td><td>${esc(labels[c.type])}</td><td class="facts">${info(c)}</td>
  <td>${c.parents?.map((r) => btn("detail", esc(r.name), r.id, "parent")).join(" ") || '<span class="muted">—</span>'}</td>
- <td>${pill(c.status)}</td><td class="source">${icon(c.discovered ? "sync" : "edit", 14)} ${c.discovered ? "自动同步" : "手工录入"}</td><td class="date">${date(c.updated_at)}</td>
+ <td>${pill(c.status)}<span class="mobile-source">${collectionLabel(c)}</span></td><td class="source">${icon(c.discovered ? "sync" : "edit", 14)} ${collectionLabel(c)}</td><td class="date">${date(c.discovered ? c.last_seen : c.updated_at)}</td>
  <td><div class="rowactions">${btn("detail", "详情", c.id, "link")}${btn("edit", "编辑", c.id, "link")}</div></td></tr>`,
     )
     .join("");
-  $("#results").innerHTML = rows
-    ? `<div class="scroll"><table><thead><tr>${["资产名称", "类型", "IP / 资产信息", "归属", "状态", "数据来源", "更新时间", "操作"].map((n) => `<th>${n}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>${pager(p)}`
-    : empty(
-        filter.q || filter.type || filter.pool || filter.status
-          ? "暂无符合筛选条件的资产"
-          : "还没有资产。同步主机或新建集群、应用和负责人。",
-      );
+  const hint =
+    filter.freshness === "stale"
+      ? '<p class="age-hint">仅显示超过两个同步周期未采集或缺少采集时间的资产。请核对数据源，采集超期不代表资产已下线。</p>'
+      : "";
+  $("#results").innerHTML =
+    hint +
+    (rows
+      ? `<div class="scroll"><table><thead><tr>${["资产名称", "类型", "IP / 资产信息", "归属", "状态", "采集时效", "最近采集 / 更新", "操作"].map((n) => `<th>${n}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>${pager(p)}`
+      : empty(
+          filter.q ||
+            filter.type ||
+            filter.pool ||
+            filter.status ||
+            filter.freshness
+            ? "暂无符合筛选条件的资产"
+            : "还没有资产。同步主机或新建集群、应用和负责人。",
+        ));
 }
 function display(k, v) {
   if (k === "memory" && Number(v) > 0)
@@ -539,7 +571,7 @@ async function detail(id, tab = "info") {
         .join("") || "<dt>暂无属性</dt>"
     }</dl>
  <h3>来源信息</h3><dl><dt>资产编号</dt><dd>CI-${c.id}</dd><dt>数据来源</dt><dd>${c.discovered ? "Manage 自动同步" : "手工录入"}</dd>
- <dt>创建时间</dt><dd>${date(c.created_at)}</dd><dt>更新时间</dt><dd>${date(c.updated_at)}</dd>${c.discovered ? `<dt>最近采集</dt><dd>${date(c.last_seen)}</dd>` : ""}</dl>`;
+ <dt>创建时间</dt><dd>${date(c.created_at)}</dd><dt>更新时间</dt><dd>${date(c.updated_at)}</dd>${c.discovered ? `<dt>最近采集</dt><dd>${date(c.last_seen)}</dd><dt>采集时效</dt><dd>${collectionLabel(c)}${c.freshness === "stale" ? (c.last_seen ? "（超过两个同步周期）" : "（暂无采集时间）") : ""}</dd>` : ""}</dl>`;
   } else if (tab === "relations") {
     body = `${btn("addlink", icon("add") + "添加关系", c.id, "secondary")}${relationRows(c, false)}${relationRows(c, true)}`;
   } else {
@@ -1086,6 +1118,10 @@ document.addEventListener(
       case "close":
         b.closest("dialog").close();
         break;
+      case "stale":
+        filter = { ...emptyFilter(), freshness: "stale" };
+        location.hash = "#/assets";
+        break;
       case "type":
       case "all":
       case "pool":
@@ -1195,8 +1231,8 @@ document.addEventListener(
       field.focus();
       await list();
     }
-    if (e.target.id === "status") {
-      filter.status = e.target.value;
+    if (e.target.id === "status" || e.target.id === "freshness") {
+      filter[e.target.id] = e.target.value;
       page = 1;
       await list();
     }
@@ -1273,7 +1309,7 @@ async function modelPage(seq) {
   ];
   main.innerHTML = `<div class="page-head"><h1>模型与订阅</h1><div class="actions">${btn("reload", icon("sync", 16) + "刷新", "", "secondary")}</div></div>
   <section class="cards model-cards">${metrics.map(([cls, title, count]) => `<div class="panel card ${cls}"><span>${title}</span><strong>${count}</strong></div>`).join("")}</section>
-  <p class="quality-summary">孤立资产 ${quality.isolated_cis} 项　·　超过两个周期未同步 ${quality.stale_discovered} 项　·　必填项缺失率 ${quality.required_total ? ((100 * totalMissing) / quality.required_total).toFixed(1) + "%" : "—"}</p>
+  <p class="quality-summary">孤立资产 ${quality.isolated_cis} 项　·　${btn("stale", `采集超期 ${quality.stale_discovered} 项`, "", "link")}　·　必填项缺失率 ${quality.required_total ? ((100 * totalMissing) / quality.required_total).toFixed(1) + "%" : "—"}</p>
   ${canEdit ? "" : '<p class="hint">数据质量按当前部门统计。模型、字段、关系和变更订阅由超级管理员在全局视图维护。</p>'}
   ${panel(
     "资产模型",

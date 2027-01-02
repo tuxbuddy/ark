@@ -44,6 +44,9 @@
                 "nullable": true,
                 "type": "string"
               },
+              "freshness": {
+                "$ref": "#/components/schemas/Freshness"
+              },
               "last_seen": {
                 "format": "date-time",
                 "nullable": true,
@@ -137,6 +140,15 @@
           }
         },
         "type": "object"
+      },
+      "Freshness": {
+        "description": "资产列表与详情中的采集时效，独立于资产状态和运行健康。",
+        "enum": [
+          "fresh",
+          "stale",
+          "manual"
+        ],
+        "type": "string"
       },
       "OK": {
         "properties": {
@@ -697,6 +709,14 @@
             "name": "q",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "按服务器的两个同步周期筛选。fresh 为近期采集，stale 为超期或缺少采集时间，manual 为手工录入。省略时包含全部。",
+            "in": "query",
+            "name": "freshness",
+            "schema": {
+              "$ref": "#/components/schemas/Freshness"
             }
           },
           {

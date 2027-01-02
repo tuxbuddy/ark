@@ -110,7 +110,7 @@ func TestCustomFieldsDiscoveryAndScope(t *testing.T) {
 	must(t, err)
 	h.Hostname = "renamed"
 	sync()
-	p, err = s.List(admin, Filter{Type: "host", AttrKey: "cost", AttrValue: "team-secret"}, 1, 50)
+	p, err = s.List(admin, Filter{Type: "host", AttrKey: "cost", AttrValue: "team-secret", Freshness: "fresh"}, 1, 50)
 	must(t, err)
 	if p.Total != 1 || p.List[0].Name != "renamed" {
 		t.Fatal(p)
